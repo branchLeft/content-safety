@@ -1,16 +1,30 @@
-* @branchLeft/branchleft-admin
+# Owner review applies only where a path is a barrier on agents: a gate on merge
+# or deploy, a switch that lowers a check, a publish path, the owner's own text,
+# or the agent instructions. Every other path has no owner rule, so an agent
+# reviews it and merges it on green checks.
+# GitHub applies the last matching line, so the shared block at the end stays last.
 
-# GitHub reports no CODEOWNERS errors as the only signal that an entry
-# resolved: an owner without write access is dropped silently, with no error
-# and no warning on the pull request. "The file says so" is not evidence.
-#
-# SYNC-1 checks this file as `suffix` (templates/manifest.tsv): the shared
-# escape-hatch lines must be the file's last lines, in order. GitHub applies
-# the last matching pattern, so a line added below them would take over a hatch.
-* @branchLeft/branchleft-admin
-/.standards-db-tooling   @branchLeft/branchleft-admin
+# Repository rulesets and their definitions. Nothing is tracked here yet.
+/.github/rulesets/       @branchLeft/branchleft-admin
+# Every workflow and local action is owned, so a new workflow file cannot be
+# added as a deploy or publish path and merged without the owner.
+/.github/workflows/      @branchLeft/branchleft-admin
+/.github/actions/        @branchLeft/branchleft-admin
+# The pre-publish gate the image workflow runs: an image that fails it is never pushed.
+/scripts/image-smoke.sh  @branchLeft/branchleft-admin
+# Agent instructions and agent configuration.
+**/CLAUDE.md             @branchLeft/branchleft-admin
+/.claude/                @branchLeft/branchleft-admin
+# The owner's own human-facing text.
+/LICENSE                 @branchLeft/branchleft-admin
+/README.md               @branchLeft/branchleft-admin
+
+# Shared escape hatches and the two workflow callers every repo runs as a required
+# check. Standards template templates/codeowners, held by SYNC-1: keep these last, in order.
 /.standardsignore        @branchLeft/branchleft-admin
 /.standards.mode         @branchLeft/branchleft-admin
 /.docs-lint*             @branchLeft/branchleft-admin
-/tools/floors.tsv        @branchLeft/branchleft-admin
-/.github/                @branchLeft/branchleft-admin
+/.standards-db-tooling   @branchLeft/branchleft-admin
+/.github/CODEOWNERS      @branchLeft/branchleft-admin
+/.github/workflows/standards.yml  @branchLeft/branchleft-admin
+/.github/workflows/docs-lint.yml  @branchLeft/branchleft-admin
