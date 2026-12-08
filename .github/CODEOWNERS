@@ -6,8 +6,10 @@
 
 # Repository rulesets and their definitions. Nothing is tracked here yet.
 /.github/rulesets/       @branchLeft/branchleft-admin
-# The image publish workflow: a push publishes the image and its attestation.
-/.github/workflows/image.yml  @branchLeft/branchleft-admin
+# Every workflow and local action is owned, so a new workflow file cannot be
+# added as a deploy or publish path and merged without the owner.
+/.github/workflows/      @branchLeft/branchleft-admin
+/.github/actions/        @branchLeft/branchleft-admin
 # The pre-publish gate the image workflow runs: an image that fails it is never pushed.
 /scripts/image-smoke.sh  @branchLeft/branchleft-admin
 # Agent instructions and agent configuration.
