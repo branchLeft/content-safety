@@ -13,7 +13,7 @@
 # The pre-publish gate the image workflow runs: an image that fails it is never pushed.
 /scripts/image-smoke.sh  @branchLeft/branchleft-admin
 # Agent instructions and agent configuration.
-/CLAUDE.md               @branchLeft/branchleft-admin
+**/CLAUDE.md             @branchLeft/branchleft-admin
 /.claude/                @branchLeft/branchleft-admin
 # The owner's own human-facing text.
 /LICENSE                 @branchLeft/branchleft-admin
