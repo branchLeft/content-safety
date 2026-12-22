@@ -26,6 +26,13 @@ function io(autoStopMs = 400): { lines: string[]; stop: () => void; api: Paramet
 
 async function configFile(r: Rig, change?: (config: Record<string, any>) => void): Promise<string> {
   const config = JSON.parse(JSON.stringify(r.config)) as Record<string, any>;
+  // The file holds the entry's own keys, so the parsed pins go back to pin and next_pin.
+  for (const host of config.hosts as Record<string, any>[]) {
+    const pins = host.pins as { state: string; accepted: string[] };
+    delete host.pins;
+    host.pin = pins.accepted[0];
+    if (pins.accepted[1] !== undefined) host.next_pin = pins.accepted[1];
+  }
   change?.(config);
   const path = join(r.dir, 'service.json');
   await writeFile(path, JSON.stringify(config));

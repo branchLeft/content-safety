@@ -9,12 +9,22 @@ export class ConfigError extends Error {
   }
 }
 
+/**
+ * The peer identities an entry accepts. An entry without a usable pin is not
+ * refused at load: it is refused each time it is dialled, by name, before any
+ * connection is made, so one bad entry does not stop the others.
+ */
+export type HostPins =
+  | { readonly state: 'pinned'; readonly accepted: readonly string[] }
+  | { readonly state: 'refused'; readonly reason: 'pin-missing' | 'pin-malformed' };
+
 export interface HostConfig {
   readonly id: string;
   readonly kind: TenantKind;
   readonly safety: SafetySpec;
-  /** The origin the service dials. Never a path, never credentials in the URL. */
+  /** The origin the service dials: https, never a path, never credentials in the URL. */
   readonly endpoint: string;
+  readonly pins: HostPins;
 }
 
 export interface ServiceConfig {
@@ -56,6 +66,8 @@ const DEFAULTS = {
 } as const;
 
 const HOST_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/** A SHA-256 of a SubjectPublicKeyInfo, as lower-case hexadecimal. */
+const PIN = /^[0-9a-f]{64}$/;
 
 type Obj = Record<string, unknown>;
 
@@ -110,7 +122,7 @@ export function parseConfig(input: unknown): ServiceConfig {
 
   return {
     arachnid: {
-      baseUrl: transportUrl(arachnid.baseUrl, 'arachnid.baseUrl'),
+      baseUrl: transportUrl(arachnid.baseUrl, 'arachnid.baseUrl', true),
       usernameFile,
       passwordFile,
       timeoutMs: positiveNumber(arachnid.timeoutMs ?? DEFAULTS.arachnidTimeoutMs, 'arachnid.timeoutMs'),
@@ -144,7 +156,7 @@ function hosts(value: unknown): readonly HostConfig[] {
   return (value as readonly unknown[]).map((entry, index): HostConfig => {
     const where = `hosts[${String(index)}]`;
     const host = object(entry, where);
-    noUnknownKeys(host, ['id', 'kind', 'safety', 'endpoint'], where);
+    noUnknownKeys(host, ['id', 'kind', 'safety', 'endpoint', 'pin', 'next_pin'], where);
     const id = host.id;
     if (typeof id !== 'string' || !HOST_ID.test(id)) {
       throw new ConfigError(`config: ${where}.id must match ${String(HOST_ID)}`);
@@ -163,16 +175,27 @@ function hosts(value: unknown): readonly HostConfig[] {
       id,
       kind: host.kind,
       safety: { near: safety.near, exact: safety.exact },
-      endpoint: transportUrl(host.endpoint, `${where}.endpoint`),
+      endpoint: transportUrl(host.endpoint, `${where}.endpoint`, false),
+      pins: pinsOf(host.pin, host.next_pin),
     };
   });
 }
 
+function pinsOf(pin: unknown, nextPin: unknown): HostPins {
+  if (pin === undefined) return { state: 'refused', reason: 'pin-missing' };
+  if (typeof pin !== 'string' || !PIN.test(pin)) return { state: 'refused', reason: 'pin-malformed' };
+  if (nextPin !== undefined && (typeof nextPin !== 'string' || !PIN.test(nextPin))) {
+    return { state: 'refused', reason: 'pin-malformed' };
+  }
+  return { state: 'pinned', accepted: nextPin === undefined ? [pin] : [pin, nextPin] };
+}
+
 /**
- * Plain http only for loopback; anything else must be https, because an
- * unauthenticated peer would be an oracle for which hashes are listed.
+ * Plain http only for loopback, and only where no pin applies; anything else
+ * must be https, because an unauthenticated peer would be an oracle for which
+ * hashes are listed. A host is always pinned, so its endpoint is never plain.
  */
-function transportUrl(value: unknown, name: string): string {
+function transportUrl(value: unknown, name: string, loopbackAllowed: boolean): string {
   if (typeof value !== 'string') throw new ConfigError(`config: ${name} must be a URL string`);
   let url: URL;
   try {
@@ -181,8 +204,9 @@ function transportUrl(value: unknown, name: string): string {
     throw new ConfigError(`config: ${name} is not a URL`);
   }
   const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new ConfigError(`config: ${name} must be https (http is accepted for loopback only)`);
+  if (url.protocol !== 'https:' && !(loopbackAllowed && url.protocol === 'http:' && loopback)) {
+    const note = loopbackAllowed ? ' (http is accepted for loopback only)' : '';
+    throw new ConfigError(`config: ${name} must be https${note}`);
   }
   if (url.username !== '' || url.password !== '') {
     throw new ConfigError(`config: ${name} must not carry credentials`);

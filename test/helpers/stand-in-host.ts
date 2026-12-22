@@ -1,5 +1,6 @@
 import { verify, type KeyObject } from 'node:crypto';
-import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
+import { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 
 /**
@@ -53,6 +54,10 @@ interface Item {
 export interface StandInOptions {
   readonly publicKey: KeyObject;
   readonly holdMs?: number;
+  /** The stand-in's own identity. `maxVersion` lets a test offer an older protocol on purpose. */
+  readonly tls: { readonly key: string; readonly cert: string; readonly maxVersion?: 'TLSv1.2' | 'TLSv1.3' };
+  /** Answers every signed request with this status and no body, to test how a host's odd answers are handled. */
+  readonly answerStatus?: number;
 }
 
 
@@ -82,28 +87,35 @@ export async function startStandInHost(options: StandInOptions): Promise<StandIn
     return ok;
   };
 
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      const body = Buffer.concat(chunks).toString('utf8');
-      const verified = signatureOk(req, body);
-      requests.push({ method: req.method ?? '', path: req.url ?? '', headers: req.headers, body, signatureVerified: verified });
-      if (!verified) {
-        res.writeHead(401).end();
-        return;
-      }
-      if (req.method === 'GET' && req.url === '/safety/v1/pending') {
-        handlePoll(res);
-        return;
-      }
-      if (req.method === 'POST' && req.url === '/safety/v1/verdicts') {
-        handleVerdicts(res, body);
-        return;
-      }
-      res.writeHead(404).end();
-    });
-  });
+  const server: Server = createServer(
+    { key: options.tls.key, cert: options.tls.cert, maxVersion: options.tls.maxVersion ?? 'TLSv1.3' },
+    (req: IncomingMessage, res: ServerResponse) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        const verified = signatureOk(req, body);
+        requests.push({ method: req.method ?? '', path: req.url ?? '', headers: req.headers, body, signatureVerified: verified });
+        if (!verified) {
+          res.writeHead(401).end();
+          return;
+        }
+        if (options.answerStatus !== undefined) {
+          res.writeHead(options.answerStatus).end();
+          return;
+        }
+        if (req.method === 'GET' && req.url === '/safety/v1/pending') {
+          handlePoll(res);
+          return;
+        }
+        if (req.method === 'POST' && req.url === '/safety/v1/verdicts') {
+          handleVerdicts(res, body);
+          return;
+        }
+        res.writeHead(404).end();
+      });
+    }
+  );
 
   function lease(): Item[] {
     return queue.splice(0, 500);
@@ -172,7 +184,7 @@ export async function startStandInHost(options: StandInOptions): Promise<StandIn
   const { port } = server.address() as AddressInfo;
 
   return {
-    endpoint: `http://127.0.0.1:${String(port)}`,
+    endpoint: `https://127.0.0.1:${String(port)}`,
     requests,
     submit(hash: string, maxWaitMs = 3000): Promise<HostVerdict> {
       return new Promise((resolve) => {

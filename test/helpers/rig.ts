@@ -5,6 +5,7 @@ import { parseConfig, type ServiceConfig } from '../../src/config.js';
 import { startService, type RunningService } from '../../src/service-runner.js';
 import { makeSigningKey, type TestSigningKey } from './keys.js';
 import { startStandInHost, type StandInHost } from './stand-in-host.js';
+import { makeTlsIdentity, type TlsIdentity } from './tls.js';
 import { startStubArachnid, type StubArachnid, type StubEntry } from './stub-arachnid.js';
 
 /** Recognisable stand-ins for the pair: nothing real, easy to search for. The password holds a colon on purpose. */
@@ -22,11 +23,14 @@ export interface RigOptions {
   readonly key?: TestSigningKey;
   readonly hostKey?: TestSigningKey;
   readonly holdMs?: number;
+  /** The stand-in's identity. Defaults to a fresh one; the entry pins its SubjectPublicKeyInfo. */
+  readonly identity?: TlsIdentity;
 }
 
 export interface Rig {
   readonly dir: string;
   readonly host: StandInHost;
+  readonly identity: TlsIdentity;
   readonly arachnid: StubArachnid;
   readonly config: ServiceConfig;
   readonly logs: string[];
@@ -44,7 +48,12 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   const key = options.key ?? makeSigningKey();
   const hostKey = options.hostKey ?? key;
   const arachnid = await startStubArachnid(options.listed ?? new Map());
-  const host = await startStandInHost({ publicKey: hostKey.publicKey, ...(options.holdMs === undefined ? {} : { holdMs: options.holdMs }) });
+  const identity = options.identity ?? makeTlsIdentity();
+  const host = await startStandInHost({
+    publicKey: hostKey.publicKey,
+    tls: { key: identity.key, cert: identity.cert },
+    ...(options.holdMs === undefined ? {} : { holdMs: options.holdMs }),
+  });
 
   const usernamePath = join(dir, 'username');
   const passwordPath = join(dir, 'password');
@@ -81,6 +90,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         kind: options.hostKind ?? 'demo',
         safety: { near: true, exact: true },
         endpoint: host.endpoint,
+        pin: identity.pin,
       },
     ],
   });
@@ -90,6 +100,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
   return {
     dir,
     host,
+    identity,
     arachnid,
     config,
     logs,

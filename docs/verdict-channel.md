@@ -10,7 +10,7 @@ The wire contract between the safety service and a host. A host is a demo or ten
 
 ## Transport
 
-HTTP/1.1 with JSON bodies, one document per request or response, at most 262144 bytes (`MAX_BODY_BYTES`). The bound is on bytes, and the service enforces it as the body arrives: it counts the bytes it reads and cancels the stream once the count passes the bound, for a poll answer and for the answer to a verdict post alike, so a host cannot make it buffer more. An answer over the bound is a failure. The service refuses redirects. Plain `http` is accepted only for a loopback address; every other endpoint must be `https`. An endpoint is an origin: no path, query, fragment or embedded credentials.
+HTTP/1.1 with JSON bodies, one document per request or response, at most 262144 bytes (`MAX_BODY_BYTES`). The bound is on bytes, and the service enforces it as the body arrives: it counts the bytes it reads and cancels the stream once the count passes the bound, for a poll answer and for the answer to a verdict post alike, so a host cannot make it buffer more. An answer over the bound is a failure. The service refuses redirects. Plain `http` is accepted only for the hash source on a loopback address; every host endpoint must be `https`, and each host is pinned by `pin` and optional `next_pin` (see the README). An endpoint is an origin: no path, query, fragment or embedded credentials.
 
 ## How the host recognises the service
 
