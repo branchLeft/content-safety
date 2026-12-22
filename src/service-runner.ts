@@ -1,9 +1,10 @@
 import { ArachnidPdqClient, type FetchLike } from './arachnid-client.js';
 import { openAuditFile } from './audit-file.js';
 import { JsonLinesAuditSink } from './audit.js';
-import type { ServiceConfig } from './config.js';
+import type { HostConfig, ServiceConfig } from './config.js';
 import { basicAuthorization, readSecretFile } from './credential.js';
 import { HostChannel, type Logger } from './host-channel.js';
+import { pinnedFetch } from './pinned-fetch.js';
 import { PdqKnownMaterialCheck } from './pdq-known-material-check.js';
 import { EstatePolicy } from './policy.js';
 import { RequestSigner } from './request-signer.js';
@@ -12,8 +13,13 @@ import { InMemoryVerdictCache } from './verdict-cache.js';
 
 export interface StartDeps {
   readonly log: Logger;
-  /** Used for both the hash source and the hosts; a test passes a recorder. */
+  /** The hash source's transport. A host never uses it. */
   readonly fetch?: FetchLike;
+  /**
+   * Wraps each host's pinned transport. It must call the transport it is given,
+   * so it can observe an exchange but cannot take the pin away.
+   */
+  readonly wrapHostFetch?: (pinned: FetchLike) => FetchLike;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -59,22 +65,24 @@ export async function startService(config: ServiceConfig, deps: StartDeps): Prom
     audit: new JsonLinesAuditSink((line) => auditFile.write(line)),
   });
 
-  const channels = config.hosts.map(
-    (host) =>
-      new HostChannel({
-        host,
-        assess: (hashes, context) => service.assess(hashes, context),
-        signer,
-        log: deps.log,
-        pollTimeoutMs: config.channel.pollTimeoutMs,
-        postTimeoutMs: config.channel.postTimeoutMs,
-        minPollGapMs: config.channel.minPollGapMs,
-        backoffBaseMs: config.channel.backoffBaseMs,
-        backoffMaxMs: config.channel.backoffMaxMs,
-        ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
-        ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
-      })
-  );
+  const channels = config.hosts.map((host) => {
+    const foreignPins = foreignPinsOf(config.hosts, host);
+    const pinned = pinnedFetch({ pins: host.pins, foreignPins });
+    return new HostChannel({
+      host,
+      assess: (hashes, context) => service.assess(hashes, context),
+      signer,
+      log: deps.log,
+      pollTimeoutMs: config.channel.pollTimeoutMs,
+      postTimeoutMs: config.channel.postTimeoutMs,
+      minPollGapMs: config.channel.minPollGapMs,
+      backoffBaseMs: config.channel.backoffBaseMs,
+      backoffMaxMs: config.channel.backoffMaxMs,
+      fetch: deps.wrapHostFetch === undefined ? pinned : deps.wrapHostFetch(pinned),
+      foreignPins,
+      ...(deps.sleep === undefined ? {} : { sleep: deps.sleep }),
+    });
+  });
   for (const channel of channels) channel.start();
 
   let stopped: Promise<void> | undefined;
@@ -85,4 +93,13 @@ export async function startService(config: ServiceConfig, deps: StartDeps): Prom
       return stopped;
     },
   };
+}
+
+/** The pins of every other entry, minus any this entry accepts itself. */
+function foreignPinsOf(hosts: readonly HostConfig[], host: HostConfig): ReadonlySet<string> {
+  const own = host.pins.state === 'pinned' ? host.pins.accepted : [];
+  const others = hosts
+    .filter((other) => other.id !== host.id)
+    .flatMap((other) => (other.pins.state === 'pinned' ? other.pins.accepted : []));
+  return new Set(others.filter((pin) => !own.includes(pin)));
 }

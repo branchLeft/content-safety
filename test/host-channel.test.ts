@@ -10,6 +10,7 @@ import { makeSigningKey } from './helpers/keys.js';
 import { endlessBody, type StreamStats } from './helpers/streams.js';
 
 const BATCH = 'batch-0123456789abcdef';
+const PIN = '0'.repeat(64);
 
 interface Sent {
   readonly url: string;
@@ -42,7 +43,13 @@ function build(
     return answers(entry, sent.length);
   };
   const channel = new HostChannel({
-    host: { id: 'HOST_A', kind: 'demo', safety: DEMO.safety, endpoint: 'http://127.0.0.1:1' },
+    host: {
+      id: 'HOST_A',
+      kind: 'demo',
+      safety: DEMO.safety,
+      endpoint: 'https://127.0.0.1:1',
+      pins: { state: 'pinned', accepted: [PIN] },
+    },
     assess: async (hashes) => hashes.map(allow),
     signer: new RequestSigner(new Secret(makeSigningKey().seedBase64)),
     log: (event, fields) => logs.push([event, { ...fields }]),
@@ -76,8 +83,8 @@ describe('HostChannel.runOnce', () => {
     expect(await channel.runOnce()).toBe('answered');
 
     expect(sent.map((s) => s.init.method)).toEqual(['GET', 'POST']);
-    expect(sent[0]?.url).toBe('http://127.0.0.1:1/safety/v1/pending');
-    expect(sent[1]?.url).toBe('http://127.0.0.1:1/safety/v1/verdicts');
+    expect(sent[0]?.url).toBe('https://127.0.0.1:1/safety/v1/pending');
+    expect(sent[1]?.url).toBe('https://127.0.0.1:1/safety/v1/verdicts');
     expect(Object.keys(sent[0]?.init.headers as object)).toContain('x-broker-signature');
     expect(Object.keys(sent[1]?.init.headers as object)).toContain('x-broker-signature');
     expect(sent[0]?.init.redirect).toBe('error');

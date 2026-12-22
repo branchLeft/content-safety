@@ -41,12 +41,13 @@ The configuration names five files and the hosts to dial:
   "cache": { "negativeTtlMs": 86400000 },
   "audit": { "file": "AUDIT_FILE_PATH" },
   "hosts": [
-    { "id": "HOST_ID", "kind": "demo", "safety": { "near": true, "exact": true }, "endpoint": "https://HOST_ORIGIN" }
+    { "id": "HOST_ID", "kind": "demo", "safety": { "near": true, "exact": true }, "endpoint": "https://HOST_ORIGIN", "pin": "SHA256_OF_SPKI_HEX", "next_pin": "OPTIONAL_SHA256_OF_SPKI_HEX" }
   ]
 }
 ```
 
 - The hash source authenticates with HTTP Basic, so its credential is a pair: a username and a password. `arachnid.usernameFile` and `arachnid.passwordFile` name two different files, each holding one line. The two are joined as RFC 7617 does (`Authorization: Basic base64(username:password)`); a colon in the username, an empty half and a control character in either half are refused, naming the half and never its content. Each is read once, never from the environment. Each must be a regular file: a symbolic link is refused, and so is a file readable by anyone but its owner (checked on the one descriptor the file is read from). The retired `arachnid.credentialFile` setting is refused as an unknown key.
+- Each host entry pins the host's TLS identity: `pin` (and optionally `next_pin`) is the lower-case hex SHA-256 of the certificate's SubjectPublicKeyInfo. The service dials a host only when the peer presents TLS 1.3, an unexpired certificate, and a key whose pin is the entry's own `pin` or `next_pin`. Any other peer is refused before a request is sent, and the refusal is logged with the entry's id and a fixed reason. An entry with no usable pin is refused each time it is dialled, and the other entries are unaffected. A refusal never falls back to trusting the certificate.
 - The signing key file holds the base64 of a 32-byte Ed25519 seed. Hosts hold only the public key.
 - The process refuses to start, with exit code 1 and a one-line reason that never quotes a file's content, when a file is missing, empty or open to others, or a setting is absent or unknown.
 - Output is one JSON line per event, carrying fixed names and counts only.

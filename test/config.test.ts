@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig, parseConfig } from '../src/config.js';
 import { MAX_NEGATIVE_TTL_MS } from '../src/verdict-cache.js';
 
+const PIN = 'a'.repeat(64);
+const NEXT_PIN = 'b'.repeat(64);
+
 function valid(): Record<string, unknown> {
   return {
     arachnid: { baseUrl: 'https://hash-source.example.invalid', usernameFile: 'USERNAME_FILE_PATH', passwordFile: 'PASSWORD_FILE_PATH' },
@@ -17,6 +20,7 @@ function valid(): Record<string, unknown> {
         kind: 'demo',
         safety: { near: true, exact: true },
         endpoint: 'https://host-one.example.invalid',
+        pin: PIN,
       },
     ],
   };
@@ -53,6 +57,7 @@ describe('parseConfig', () => {
         kind: 'demo',
         safety: { near: true, exact: true },
         endpoint: 'https://host-one.example.invalid',
+        pins: { state: 'pinned', accepted: [PIN] },
       },
     ]);
   });
@@ -101,15 +106,16 @@ describe('parseConfig', () => {
     expect(refusal(withChange((c) => (c.arachnid.credential = 'x')))).toContain('arachnid');
   });
 
-  it('accepts plain http for loopback only, and https elsewhere', () => {
+  it('accepts plain http for the hash source on loopback only, and https everywhere else', () => {
     const loopback = parseConfig(
       withChange((c) => {
-        c.hosts[0].endpoint = 'http://127.0.0.1:8080';
         c.arachnid.baseUrl = 'http://localhost:9000';
       })
     );
-    expect(loopback.hosts[0]?.endpoint).toBe('http://127.0.0.1:8080');
+    expect(loopback.arachnid.baseUrl).toBe('http://localhost:9000');
 
+    // A host is always pinned, so plain http is refused even on loopback.
+    expect(refusal(withChange((c) => (c.hosts[0].endpoint = 'http://127.0.0.1:8080')))).toContain('https');
     expect(refusal(withChange((c) => (c.hosts[0].endpoint = 'http://10.0.0.5:8080')))).toContain('https');
     expect(refusal(withChange((c) => (c.arachnid.baseUrl = 'http://hash-source.example.invalid')))).toContain('https');
     expect(refusal(withChange((c) => (c.hosts[0].endpoint = 'ftp://host.example.invalid')))).toContain('https');
@@ -143,6 +149,23 @@ describe('parseConfig', () => {
         })
       )
     ).toThrow(ConfigError);
+  });
+
+  it('reads each entry\'s pin and optional next_pin, and marks an entry with no usable pin as refused', () => {
+    const withNext = parseConfig(withChange((c) => (c.hosts[0].next_pin = NEXT_PIN)));
+    expect(withNext.hosts[0]?.pins).toEqual({ state: 'pinned', accepted: [PIN, NEXT_PIN] });
+
+    const missing = parseConfig(withChange((c) => delete c.hosts[0].pin));
+    expect(missing.hosts[0]?.pins).toEqual({ state: 'refused', reason: 'pin-missing' });
+
+    for (const bad of ['A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64), 42, null]) {
+      const malformed = parseConfig(withChange((c) => (c.hosts[0].pin = bad)));
+      expect(malformed.hosts[0]?.pins).toEqual({ state: 'refused', reason: 'pin-malformed' });
+    }
+    const badNext = parseConfig(withChange((c) => (c.hosts[0].next_pin = 'not-a-pin')));
+    expect(badNext.hosts[0]?.pins).toEqual({ state: 'refused', reason: 'pin-malformed' });
+
+    expect(refusal(withChange((c) => (c.hosts[0].pin_extra = 1)))).toContain('hosts[0]');
   });
 
   it('refuses malformed hosts: none, repeated ids, a bad id or kind, or a safety axis that is not boolean', () => {

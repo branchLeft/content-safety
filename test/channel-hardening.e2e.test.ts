@@ -1,4 +1,5 @@
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import type { ServerResponse } from 'node:http';
+import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_BODY_BYTES } from '../src/channel-contract.js';
@@ -8,6 +9,7 @@ import { RequestSigner } from '../src/request-signer.js';
 import { DEMO, hashOf } from './helpers/fixtures.js';
 import { makeSigningKey } from './helpers/keys.js';
 import { startRig, type Rig } from './helpers/rig.js';
+import { makeTlsIdentity } from './helpers/tls.js';
 
 let rig: Rig | undefined;
 let server: Server | undefined;
@@ -26,7 +28,8 @@ describe('a host that streams an answer without end, over a real socket', () => 
   it('is cut off soon after the bound and the connection is closed', async () => {
     const chunk = Buffer.alloc(64 * 1024, 0x20);
     const seen = { written: 0, closedByClient: false };
-    server = createServer((_req, res: ServerResponse) => {
+    const identity = makeTlsIdentity();
+    server = createServer({ key: identity.key, cert: identity.cert }, (_req, res: ServerResponse) => {
       // No content-length: chunked, for as long as the client keeps reading.
       res.writeHead(200, { 'content-type': 'application/json' });
       res.on('close', () => {
@@ -47,7 +50,13 @@ describe('a host that streams an answer without end, over a real socket', () => 
     const { port } = server.address() as AddressInfo;
     const logs: string[] = [];
     const channel = new HostChannel({
-      host: { id: 'HOST_A', kind: 'demo', safety: DEMO.safety, endpoint: `http://127.0.0.1:${String(port)}` },
+      host: {
+        id: 'HOST_A',
+        kind: 'demo',
+        safety: DEMO.safety,
+        endpoint: `https://127.0.0.1:${String(port)}`,
+        pins: { state: 'pinned', accepted: [identity.pin] },
+      },
       assess: async () => [],
       signer: new RequestSigner(new Secret(makeSigningKey().seedBase64)),
       log: (event, fields) => logs.push(`${event} ${JSON.stringify(fields)}`),

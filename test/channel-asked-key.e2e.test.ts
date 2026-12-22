@@ -36,17 +36,10 @@ afterEach(async () => {
  * asked about is left out once, and one it was not asked about is added to
  * every answer.
  */
-function observedFetch(hashSourceBase: string, polls: Poll[]): FetchLike {
+function observedFetch(hashSourceBase: string): FetchLike {
   let leftOut = false;
   return async (url, init) => {
     const response = await fetch(url, init);
-    if (url.endsWith(PENDING_PATH) && response.ok) {
-      const payload = (await response.clone().json()) as { batch?: string; hashes: string[] };
-      if (payload.batch !== undefined && payload.hashes.length > 0) {
-        polls.push({ batch: payload.batch, hashes: payload.hashes });
-      }
-      return response;
-    }
     if (url.startsWith(hashSourceBase) && response.ok) {
       const payload = (await response.json()) as { scanned_hashes: Record<string, unknown> };
       const scanned: Record<string, unknown> = { ...payload.scanned_hashes };
@@ -59,6 +52,20 @@ function observedFetch(hashSourceBase: string, polls: Poll[]): FetchLike {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
+    }
+    return response;
+  };
+}
+
+/** Records each host poll that carried hashes, over the host's own pinned transport. */
+function observedHostFetch(pinned: FetchLike, polls: Poll[]): FetchLike {
+  return async (url, init) => {
+    const response = await pinned(url, init);
+    if (url.endsWith(PENDING_PATH) && response.ok) {
+      const payload = (await response.clone().json()) as { batch?: string; hashes: string[] };
+      if (payload.batch !== undefined && payload.hashes.length > 0) {
+        polls.push({ batch: payload.batch, hashes: payload.hashes });
+      }
     }
     return response;
   };
@@ -77,7 +84,8 @@ describe('the asked key on the wire, end to end, against a hash source that adds
     const firstRound = [rig.host.submit(hashOf(1)), rig.host.submit(hashOf(2))];
     running = await startService(rig.config, {
       log: () => undefined,
-      fetch: observedFetch(rig.config.arachnid.baseUrl, polls),
+      fetch: observedFetch(rig.config.arachnid.baseUrl),
+      wrapHostFetch: (pinned) => observedHostFetch(pinned, polls),
     });
     const [exact, clean] = await Promise.all(firstRound);
     const secondRound = [rig.host.submit(hashOf(3)), rig.host.submit(LEFT_OUT_ONCE)];

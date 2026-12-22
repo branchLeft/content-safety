@@ -5,6 +5,7 @@ import type { HostConfig } from './config.js';
 import type { Assessment, PdqHash, PolicyContext } from './contract.js';
 import type { RequestSigner } from './request-signer.js';
 import type { FetchLike } from './arachnid-client.js';
+import { PeerRefusal, pinnedFetch } from './pinned-fetch.js';
 
 /** What a log line may carry: fixed names and counts, never a value from a request or a secret. */
 export type LogFields = Readonly<Record<string, string | number | boolean>>;
@@ -15,7 +16,10 @@ export interface HostChannelOptions {
   readonly assess: (hashes: readonly PdqHash[], context: PolicyContext) => Promise<readonly Assessment[]>;
   readonly signer: RequestSigner;
   readonly log: Logger;
+  /** The transport. Absent, it is the host's pinned transport, which is the only one production uses. */
   readonly fetch?: FetchLike;
+  /** The pins of the other entries; a peer that offers one of them is refused by name. */
+  readonly foreignPins?: ReadonlySet<string>;
   /** Must exceed the host's own hold, or every quiet poll would look like a failure. */
   readonly pollTimeoutMs: number;
   readonly postTimeoutMs: number;
@@ -52,7 +56,9 @@ export class HostChannel {
 
   constructor(options: HostChannelOptions) {
     this.#options = options;
-    this.#fetch = options.fetch ?? ((url, init) => fetch(url, init));
+    this.#fetch =
+      options.fetch ??
+      pinnedFetch({ pins: options.host.pins, foreignPins: options.foreignPins ?? new Set<string>() });
     this.#sleep = options.sleep ?? abortableSleep;
     this.#now = options.now ?? Date.now;
     this.#context = { kind: options.host.kind, safety: options.host.safety };
@@ -206,6 +212,7 @@ function unavailableAssessment(hash: PdqHash): Assessment {
 
 function reasonOf(error: unknown): string {
   if (error instanceof ChannelError) return error.reason;
+  if (error instanceof PeerRefusal) return error.reason;
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return 'timeout';
   return 'unreachable';
 }
