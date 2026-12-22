@@ -1,5 +1,4 @@
 import { createHash, type X509Certificate } from 'node:crypto';
-import type { IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect, type TLSSocket } from 'node:tls';
 import type { FetchLike } from './arachnid-client.js';
@@ -146,7 +145,18 @@ function exchange(socket: TLSSocket, target: URL, init: RequestInit): Promise<Re
           resolve(new Response(null, { status }));
           return;
         }
-        resolve(new Response(bodyStream(incoming), { status }));
+        // Read as the bytes arrive; cancelling destroys the connection, so nothing more is read.
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            incoming.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
+            incoming.on('end', () => controller.close());
+            incoming.on('error', (error) => controller.error(error));
+          },
+          cancel() {
+            incoming.destroy();
+          },
+        });
+        resolve(new Response(body, { status }));
       }
     );
     request.on('error', reject);
@@ -160,18 +170,4 @@ function headerRecord(headers: HeadersInit | undefined): Record<string, string> 
     record[name] = value;
   });
   return record;
-}
-
-/** The body is read as the bytes arrive; cancelling it destroys the connection, so nothing more is read. */
-function bodyStream(incoming: IncomingMessage): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      incoming.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
-      incoming.on('end', () => controller.close());
-      incoming.on('error', (error) => controller.error(error));
-    },
-    cancel() {
-      incoming.destroy();
-    },
-  });
 }
