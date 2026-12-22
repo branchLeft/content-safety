@@ -56,6 +56,8 @@ export interface StandInOptions {
   readonly holdMs?: number;
   /** The stand-in's own identity. `maxVersion` lets a test offer an older protocol on purpose. */
   readonly tls: { readonly key: string; readonly cert: string; readonly maxVersion?: 'TLSv1.2' | 'TLSv1.3' };
+  /** Answers every signed request with this status and no body, to test how a host's odd answers are handled. */
+  readonly answerStatus?: number;
 }
 
 
@@ -96,6 +98,10 @@ export async function startStandInHost(options: StandInOptions): Promise<StandIn
         requests.push({ method: req.method ?? '', path: req.url ?? '', headers: req.headers, body, signatureVerified: verified });
         if (!verified) {
           res.writeHead(401).end();
+          return;
+        }
+        if (options.answerStatus !== undefined) {
+          res.writeHead(options.answerStatus).end();
           return;
         }
         if (req.method === 'GET' && req.url === '/safety/v1/pending') {

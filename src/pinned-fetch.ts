@@ -13,6 +13,14 @@ export type PeerRefusalReason =
   | 'pin-mismatch'
   | 'pin-of-other-entry';
 
+/** A host answer the client cannot hand on, such as a status outside 200 to 599. Carries a fixed reason only. */
+export class BadAnswer extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'BadAnswer';
+  }
+}
+
 export class PeerRefusal extends Error {
   constructor(readonly reason: PeerRefusalReason) {
     super(`peer refused: ${reason}`);
@@ -87,7 +95,14 @@ function verifiedSocket(
     });
     socket.once('close', () => fail(new Error('connection closed before the handshake finished')));
     socket.once('secureConnect', () => {
-      const refusal = judge(socket, accepted, foreign, now());
+      // An exception here would be thrown inside the socket's event, not returned to the caller.
+      let refusal: PeerRefusalReason | undefined;
+      try {
+        refusal = judge(socket, accepted, foreign, now());
+      } catch (error) {
+        fail(error);
+        return;
+      }
       if (refusal !== undefined) {
         fail(new PeerRefusal(refusal));
         return;
@@ -131,7 +146,8 @@ function exchange(socket: TLSSocket, target: URL, init: RequestInit): Promise<Re
   return new Promise<Response>((resolve, reject) => {
     const request = httpsRequest(
       {
-        host: target.host,
+        hostname: target.hostname.replace(/^\[(.*)\]$/, '$1'),
+        port: target.port === '' ? 443 : Number(target.port),
         path: `${target.pathname}${target.search}`,
         method: init.method ?? 'GET',
         headers: headerRecord(init.headers),
@@ -139,24 +155,44 @@ function exchange(socket: TLSSocket, target: URL, init: RequestInit): Promise<Re
         ...(init.signal === undefined || init.signal === null ? {} : { signal: init.signal }),
       },
       (incoming) => {
-        const status = incoming.statusCode ?? 0;
-        if (status === 204 || status === 205 || status === 304) {
-          incoming.resume();
-          resolve(new Response(null, { status }));
-          return;
+        // Any throw here would surface as an uncaught exception in the socket's event and end the process.
+        try {
+          const status = incoming.statusCode ?? 0;
+          if (status < 200 || status > 599) throw new BadAnswer(`host-answered-${String(status)}`);
+          if (status === 204 || status === 205 || status === 304) {
+            incoming.resume();
+            resolve(new Response(null, { status }));
+            return;
+          }
+          // Read as the bytes arrive; cancelling destroys the connection, so nothing more is read.
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              incoming.on('data', (chunk: Buffer) => {
+                try {
+                  controller.enqueue(new Uint8Array(chunk));
+                } catch {
+                  incoming.destroy();
+                }
+              });
+              incoming.on('end', () => {
+                try {
+                  controller.close();
+                } catch {
+                  // Already closed or cancelled: nothing left to deliver.
+                }
+              });
+              incoming.on('error', (error) => controller.error(error));
+            },
+            cancel() {
+              incoming.destroy();
+            },
+          });
+          resolve(new Response(body, { status }));
+        } catch (error) {
+          incoming.destroy();
+          socket.destroy();
+          reject(error);
         }
-        // Read as the bytes arrive; cancelling destroys the connection, so nothing more is read.
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            incoming.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
-            incoming.on('end', () => controller.close());
-            incoming.on('error', (error) => controller.error(error));
-          },
-          cancel() {
-            incoming.destroy();
-          },
-        });
-        resolve(new Response(body, { status }));
       }
     );
     request.on('error', reject);

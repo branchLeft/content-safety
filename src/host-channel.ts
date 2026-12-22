@@ -5,7 +5,7 @@ import type { HostConfig } from './config.js';
 import type { Assessment, PdqHash, PolicyContext } from './contract.js';
 import type { RequestSigner } from './request-signer.js';
 import type { FetchLike } from './arachnid-client.js';
-import { PeerRefusal, pinnedFetch } from './pinned-fetch.js';
+import { BadAnswer, PeerRefusal, pinnedFetch } from './pinned-fetch.js';
 
 /** What a log line may carry: fixed names and counts, never a value from a request or a secret. */
 export type LogFields = Readonly<Record<string, string | number | boolean>>;
@@ -212,7 +212,7 @@ function unavailableAssessment(hash: PdqHash): Assessment {
 
 function reasonOf(error: unknown): string {
   if (error instanceof ChannelError) return error.reason;
-  if (error instanceof PeerRefusal) return error.reason;
+  if (error instanceof PeerRefusal || error instanceof BadAnswer) return error.reason;
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) return 'timeout';
   return 'unreachable';
 }

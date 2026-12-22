@@ -15,6 +15,7 @@ interface Dial {
   readonly pins: HostPins;
   /** Pins of other entries; a peer offering one of them is refused as another machine. */
   readonly foreignPins?: readonly string[];
+  readonly answerStatus?: number;
 }
 
 interface Result {
@@ -39,6 +40,7 @@ async function dial(dialled: Dial): Promise<Result> {
       cert: dialled.presents.cert,
       ...(dialled.maxVersion === undefined ? {} : { maxVersion: dialled.maxVersion }),
     },
+    ...(dialled.answerStatus === undefined ? {} : { answerStatus: dialled.answerStatus }),
   });
   stands.push(host);
   const logs: string[] = [];
@@ -102,6 +104,23 @@ describe('a host entry whose peer is refused, dialled over a real local TLS stan
     expect(result.host.requests).toHaveLength(1);
     expect(result.host.requests[0]?.signatureVerified).toBe(true);
   });
+
+  it('sends the Host header as the host and its port, with no port added', async () => {
+    const result = await dial({ presents, pins: { state: 'pinned', accepted: [presents.pin] } });
+    const port = new URL(result.host.endpoint).port;
+
+    expect(result.host.requests[0]?.headers.host).toBe(`127.0.0.1:${port}`);
+  });
+
+  it.each([600, 999])(
+    'a correctly pinned peer answering status %i fails that request, and the service keeps running',
+    async (status) => {
+      const result = await dial({ presents, pins: { state: 'pinned', accepted: [presents.pin] }, answerStatus: status });
+
+      expect(result.outcome).toBe('failed');
+      expect(result.logs).toEqual([`poll-failed {"host":"HOST_A","reason":"host-answered-${String(status)}"}`]);
+    }
+  );
 
   it('also accepts a peer whose pin equals the entry next_pin', async () => {
     const result = await dial({ presents, pins: { state: 'pinned', accepted: [other.pin, presents.pin] } });
