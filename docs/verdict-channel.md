@@ -35,7 +35,7 @@ No query string and no body. The host holds the request open until it has hashes
 - `batch` is 16 to 128 characters from `[A-Za-z0-9._-]`. It names the host's lease on these hashes and is echoed back.
 - `hashes` holds at most 500 entries (`MAX_BATCH_HASHES`). Entries past 500 are not answered; the host offers them again.
 - An empty hold is `{ "v": 1, "hashes": [] }`, where `batch` may be left out.
-- The service's own deadline for a poll is longer than the host's hold (default 40 seconds), and a poll that fails is retried with exponential backoff (default 1 second, ceiling 30 seconds). An empty answer that came back at once is not re-polled for a minimum gap (default 250 milliseconds).
+- The service's own deadline for a poll is longer than the host's hold (default 40 seconds), and a poll that fails is retried with exponential backoff (default 1 second, ceiling 30 seconds). After a poll that came back empty or answered, the next poll waits for a minimum gap (default 250 milliseconds). A host whose hash limit is full is not polled until the window has room; see the host entry's `maxHashesPerMinute` and `maxHashesPerDay` in the README.
 
 ## Verdicts: `POST /safety/v1/verdicts`
 

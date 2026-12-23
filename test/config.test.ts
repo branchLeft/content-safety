@@ -21,6 +21,8 @@ function valid(): Record<string, unknown> {
         safety: { near: true, exact: true },
         endpoint: 'https://host-one.example.invalid',
         pin: PIN,
+        maxHashesPerMinute: 600,
+        maxHashesPerDay: 10_000,
       },
     ],
   };
@@ -58,8 +60,80 @@ describe('parseConfig', () => {
         safety: { near: true, exact: true },
         endpoint: 'https://host-one.example.invalid',
         pins: { state: 'pinned', accepted: [PIN] },
+        limit: { maxHashesPerMinute: 600, maxHashesPerDay: 10_000 },
       },
     ]);
+  });
+
+  it('loads a demo entry that sets both hash limits, and a tenant entry that sets neither', () => {
+    const config = parseConfig(
+      withChange((c) => {
+        c.hosts.push({
+          id: 'HOST_TWO',
+          kind: 'tenant',
+          safety: { near: true, exact: true },
+          endpoint: 'https://host-two.example.invalid',
+          pin: PIN,
+        });
+      })
+    );
+
+    expect(config.hosts[0]?.limit).toEqual({ maxHashesPerMinute: 600, maxHashesPerDay: 10_000 });
+    expect(config.hosts[1]?.limit).toBeUndefined();
+  });
+
+  it('accepts a per-day limit equal to the per-minute limit', () => {
+    const config = parseConfig(
+      withChange((c) => {
+        c.hosts[0].maxHashesPerMinute = 500;
+        c.hosts[0].maxHashesPerDay = 500;
+      })
+    );
+
+    expect(config.hosts[0]?.limit).toEqual({ maxHashesPerMinute: 500, maxHashesPerDay: 500 });
+  });
+
+  it('refuses a host that sets only one of its two hash limits, and names the host', () => {
+    for (const key of ['maxHashesPerMinute', 'maxHashesPerDay']) {
+      const message = refusal(withChange((c) => delete c.hosts[0][key]));
+      expect(message).toContain('HOST_ONE');
+      expect(message).toContain('both');
+    }
+  });
+
+  it('refuses a hash limit that is not a whole number of 1 or more, and names the host and the key', () => {
+    for (const bad of [0, -1, 1.5, 1e300, '600', null, true]) {
+      const minute = refusal(withChange((c) => (c.hosts[0].maxHashesPerMinute = bad)));
+      expect(minute).toContain('HOST_ONE');
+      expect(minute).toContain('maxHashesPerMinute');
+      const day = refusal(withChange((c) => (c.hosts[0].maxHashesPerDay = bad)));
+      expect(day).toContain('HOST_ONE');
+      expect(day).toContain('maxHashesPerDay');
+    }
+  });
+
+  it('refuses a per-day limit below the per-minute limit, and names the host', () => {
+    const message = refusal(
+      withChange((c) => {
+        c.hosts[0].maxHashesPerMinute = 600;
+        c.hosts[0].maxHashesPerDay = 599;
+      })
+    );
+
+    expect(message).toContain('HOST_ONE');
+    expect(message).toContain('maxHashesPerDay');
+  });
+
+  it('refuses a demo entry that sets neither hash limit, and names the host', () => {
+    const message = refusal(
+      withChange((c) => {
+        delete c.hosts[0].maxHashesPerMinute;
+        delete c.hosts[0].maxHashesPerDay;
+      })
+    );
+
+    expect(message).toContain('HOST_ONE');
+    expect(message).toContain('demo');
   });
 
   it('keeps the optional bounds it is given', () => {
