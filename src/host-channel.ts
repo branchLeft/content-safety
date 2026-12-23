@@ -6,6 +6,7 @@ import type { Assessment, PdqHash, PolicyContext } from './contract.js';
 import type { RequestSigner } from './request-signer.js';
 import type { FetchLike } from './arachnid-client.js';
 import { BadAnswer, PeerRefusal, pinnedFetch } from './pinned-fetch.js';
+import { HashLimit, type LimitWindow } from './host-limit.js';
 
 /** What a log line may carry: fixed names and counts, never a value from a request or a secret. */
 export type LogFields = Readonly<Record<string, string | number | boolean>>;
@@ -23,7 +24,7 @@ export interface HostChannelOptions {
   /** Must exceed the host's own hold, or every quiet poll would look like a failure. */
   readonly pollTimeoutMs: number;
   readonly postTimeoutMs: number;
-  /** The least time between two polls that came back empty, so a host that answers at once is not spun on. */
+  /** The least time between two polls after a round that came back empty or answered: a host that answers at once is not spun on. */
   readonly minPollGapMs: number;
   readonly backoffBaseMs: number;
   readonly backoffMaxMs: number;
@@ -50,6 +51,7 @@ export class HostChannel {
   readonly #fetch: FetchLike;
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly #now: () => number;
+  readonly #limit: HashLimit | undefined;
   readonly #context: PolicyContext;
   readonly #stop = new AbortController();
   #loop: Promise<void> | undefined;
@@ -61,6 +63,7 @@ export class HostChannel {
       pinnedFetch({ pins: options.host.pins, foreignPins: options.foreignPins ?? new Set<string>() });
     this.#sleep = options.sleep ?? abortableSleep;
     this.#now = options.now ?? Date.now;
+    this.#limit = options.host.limit === undefined ? undefined : new HashLimit(options.host.limit, this.#now);
     this.#context = { kind: options.host.kind, safety: options.host.safety };
   }
 
@@ -77,6 +80,8 @@ export class HostChannel {
   async #run(): Promise<void> {
     let failures = 0;
     while (!this.#stop.signal.aborted) {
+      await this.#waitForRoom();
+      if (this.#stop.signal.aborted) return;
       const started = this.#now();
       const outcome = await this.runOnce();
       if (this.#stop.signal.aborted) return;
@@ -85,11 +90,36 @@ export class HostChannel {
         await this.#sleep(this.#backoff(failures), this.#stop.signal);
       } else {
         failures = 0;
-        if (outcome === 'empty') {
+        if (outcome === 'empty' || outcome === 'answered') {
           const wait = this.#options.minPollGapMs - (this.#now() - started);
           if (wait > 0) await this.#sleep(wait, this.#stop.signal);
         }
       }
+    }
+  }
+
+  /**
+   * Holds the next poll while a window is full. Each full window is logged once
+   * for each time it fills; a window that has expired is forgotten, so its next
+   * fill is logged again.
+   */
+  async #waitForRoom(): Promise<void> {
+    const limit = this.#limit;
+    if (limit === undefined) return;
+    const host = this.#options.host.id;
+    const reported = new Set<LimitWindow>();
+    while (!this.#stop.signal.aborted) {
+      const { waitMs, full } = limit.state();
+      if (waitMs === 0) return;
+      for (const window of [...reported]) {
+        if (!full.includes(window)) reported.delete(window);
+      }
+      for (const window of full) {
+        if (reported.has(window)) continue;
+        reported.add(window);
+        this.#options.log('host-over-limit', { host, window });
+      }
+      await this.#sleep(waitMs, this.#stop.signal);
     }
   }
 
@@ -114,6 +144,8 @@ export class HostChannel {
       if (batch.skipped > 0) this.#options.log('batch-unanswerable', { host, skipped: batch.skipped });
       return 'empty';
     }
+    // Counted before assessing: a leased batch is always answered in full, so a host passes its limit by one batch at most.
+    this.#limit?.record(batch.hashes.length);
 
     let assessments: readonly Assessment[];
     try {

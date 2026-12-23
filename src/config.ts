@@ -18,6 +18,12 @@ export type HostPins =
   | { readonly state: 'pinned'; readonly accepted: readonly string[] }
   | { readonly state: 'refused'; readonly reason: 'pin-missing' | 'pin-malformed' };
 
+/** How many hashes one host may have checked in a minute and in a day. */
+export interface HostHashLimit {
+  readonly maxHashesPerMinute: number;
+  readonly maxHashesPerDay: number;
+}
+
 export interface HostConfig {
   readonly id: string;
   readonly kind: TenantKind;
@@ -25,6 +31,8 @@ export interface HostConfig {
   /** The origin the service dials: https, never a path, never credentials in the URL. */
   readonly endpoint: string;
   readonly pins: HostPins;
+  /** Absent when the entry sets neither key, which only a tenant entry may do. */
+  readonly limit?: HostHashLimit;
 }
 
 export interface ServiceConfig {
@@ -156,7 +164,11 @@ function hosts(value: unknown): readonly HostConfig[] {
   return (value as readonly unknown[]).map((entry, index): HostConfig => {
     const where = `hosts[${String(index)}]`;
     const host = object(entry, where);
-    noUnknownKeys(host, ['id', 'kind', 'safety', 'endpoint', 'pin', 'next_pin'], where);
+    noUnknownKeys(
+      host,
+      ['id', 'kind', 'safety', 'endpoint', 'pin', 'next_pin', 'maxHashesPerMinute', 'maxHashesPerDay'],
+      where
+    );
     const id = host.id;
     if (typeof id !== 'string' || !HOST_ID.test(id)) {
       throw new ConfigError(`config: ${where}.id must match ${String(HOST_ID)}`);
@@ -171,14 +183,44 @@ function hosts(value: unknown): readonly HostConfig[] {
     if (typeof safety.near !== 'boolean' || typeof safety.exact !== 'boolean') {
       throw new ConfigError(`config: ${where}.safety.near and .exact must be booleans`);
     }
+    const limit = hashLimitOf(host, id, host.kind);
     return {
       id,
       kind: host.kind,
       safety: { near: safety.near, exact: safety.exact },
       endpoint: transportUrl(host.endpoint, `${where}.endpoint`, false),
       pins: pinsOf(host.pin, host.next_pin),
+      ...(limit === undefined ? {} : { limit }),
     };
   });
+}
+
+/** Both keys or neither. A demo entry must set both. */
+function hashLimitOf(host: Obj, id: string, kind: TenantKind): HostHashLimit | undefined {
+  const perMinute = host.maxHashesPerMinute;
+  const perDay = host.maxHashesPerDay;
+  if (perMinute === undefined && perDay === undefined) {
+    if (kind === 'demo') {
+      throw new ConfigError(`config: host ${id} is a demo host and must set maxHashesPerMinute and maxHashesPerDay`);
+    }
+    return undefined;
+  }
+  if (perMinute === undefined || perDay === undefined) {
+    throw new ConfigError(`config: host ${id} must set both maxHashesPerMinute and maxHashesPerDay, or neither`);
+  }
+  const minute = wholeHashLimit(perMinute, id, 'maxHashesPerMinute');
+  const day = wholeHashLimit(perDay, id, 'maxHashesPerDay');
+  if (day < minute) {
+    throw new ConfigError(`config: host ${id} maxHashesPerDay must be at least maxHashesPerMinute`);
+  }
+  return { maxHashesPerMinute: minute, maxHashesPerDay: day };
+}
+
+function wholeHashLimit(value: unknown, id: string, key: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new ConfigError(`config: host ${id} ${key} must be a whole number of 1 or more`);
+  }
+  return value;
 }
 
 function pinsOf(pin: unknown, nextPin: unknown): HostPins {

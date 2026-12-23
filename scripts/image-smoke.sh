@@ -27,7 +27,7 @@ cat > "$dir/config.json" <<EOF
   "cache": { "negativeTtlMs": 86400000 },
   "audit": { "file": "/run/smoke/audit.log" },
   "hosts": [
-    { "id": "smoke-host", "kind": "demo", "safety": { "near": true, "exact": true }, "endpoint": "https://smoke-host.example" }
+    { "id": "smoke-host", "kind": "demo", "safety": { "near": true, "exact": true }, "endpoint": "https://smoke-host.example", "maxHashesPerMinute": 600, "maxHashesPerDay": 10000 }
   ]
 }
 EOF

@@ -91,6 +91,9 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
         safety: { near: true, exact: true },
         endpoint: host.endpoint,
         pin: identity.pin,
+        // Far above what any rig test sends, so the limit never holds a poll.
+        maxHashesPerMinute: 10_000,
+        maxHashesPerDay: 100_000,
       },
     ],
   });

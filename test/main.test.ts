@@ -33,6 +33,14 @@ async function configFile(r: Rig, change?: (config: Record<string, any>) => void
     host.pin = pins.accepted[0];
     if (pins.accepted[1] !== undefined) host.next_pin = pins.accepted[1];
   }
+  // The file holds the two limit keys, so the parsed limit object goes back to them.
+  for (const host of config.hosts as Record<string, unknown>[]) {
+    const limit = host.limit as { maxHashesPerMinute: number; maxHashesPerDay: number } | undefined;
+    if (limit === undefined) continue;
+    delete host.limit;
+    host.maxHashesPerMinute = limit.maxHashesPerMinute;
+    host.maxHashesPerDay = limit.maxHashesPerDay;
+  }
   change?.(config);
   const path = join(r.dir, 'service.json');
   await writeFile(path, JSON.stringify(config));

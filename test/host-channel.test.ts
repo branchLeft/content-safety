@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { FetchLike } from '../src/arachnid-client.js';
 import { MAX_BODY_BYTES } from '../src/channel-contract.js';
 import type { Assessment, PdqHash } from '../src/contract.js';
+import type { HostConfig, HostHashLimit } from '../src/config.js';
 import { HostChannel, type HostChannelOptions } from '../src/host-channel.js';
 import { Secret } from '../src/credential.js';
 import { RequestSigner } from '../src/request-signer.js';
@@ -288,7 +289,7 @@ describe('HostChannel loop', () => {
     expect(sleeps.slice(6, 8)).toEqual([100, 100]);
   });
 
-  it('polls again at once after an answered batch, with no sleep', async () => {
+  it('spaces an answered round by the minimum gap, as an empty one is spaced', async () => {
     const { channel, sleeps, sent } = build(
       (_, n) => {
         if (n === 1) return batchOf(hashOf(1));
@@ -323,5 +324,78 @@ describe('HostChannel loop', () => {
 
     expect(Date.now() - started).toBeLessThan(500);
     expect(held.logs).toEqual([]);
+  });
+});
+
+function hostNamed(id: string, limit?: HostHashLimit): HostConfig {
+  return {
+    id,
+    kind: 'demo',
+    safety: DEMO.safety,
+    endpoint: 'https://127.0.0.1:1',
+    pins: { state: 'pinned', accepted: [PIN] },
+    ...(limit === undefined ? {} : { limit }),
+  };
+}
+
+const noContent = (): Response => new Response(null, { status: 204 });
+const fourHashes = (): Response => batchOf(hashOf(1), hashOf(2), hashOf(3), hashOf(4));
+
+describe('HostChannel hash limit', () => {
+  it('logs each full window once, and not again while it stays full', async () => {
+    const { channel, logs, sleeps } = build(
+      (sent) => (sent.init.method === 'POST' ? noContent() : fourHashes()),
+      { host: hostNamed('HOST_A', { maxHashesPerMinute: 4, maxHashesPerDay: 4 }), now: () => 0, minPollGapMs: 1 }
+    );
+    channel.start();
+    try {
+      await vi.waitFor(() => expect(sleeps.length).toBeGreaterThanOrEqual(5));
+    } finally {
+      await channel.stop();
+    }
+
+    expect(logs.filter(([event]) => event === 'host-over-limit')).toEqual([
+      ['host-over-limit', { host: 'HOST_A', window: 'minute' }],
+      ['host-over-limit', { host: 'HOST_A', window: 'day' }],
+    ]);
+  });
+
+  it('holds a host that offers full batches without end, and still answers the other host', async () => {
+    let assessedByGreedy = 0;
+    const greedy = build((sent) => (sent.init.method === 'POST' ? noContent() : fourHashes()), {
+      host: hostNamed('HOST_A', { maxHashesPerMinute: 10, maxHashesPerDay: 100 }),
+      assess: async (hashes) => {
+        assessedByGreedy += hashes.length;
+        return hashes.map(allow);
+      },
+      now: () => 0,
+      minPollGapMs: 1,
+    });
+    let polled = false;
+    const other = build(
+      (sent) => {
+        if (sent.init.method === 'POST') return noContent();
+        if (polled) return json(200, { v: 1, hashes: [] });
+        polled = true;
+        return batchOf(hashOf(9));
+      },
+      { host: hostNamed('HOST_B'), now: () => 0, minPollGapMs: 1 }
+    );
+
+    greedy.channel.start();
+    other.channel.start();
+    try {
+      await vi.waitFor(() => expect(other.sent.some((s) => s.init.method === 'POST')).toBe(true));
+      await vi.waitFor(() => expect(greedy.logs.some(([event]) => event === 'host-over-limit')).toBe(true));
+    } finally {
+      await greedy.channel.stop();
+      await other.channel.stop();
+    }
+
+    const verdictsSent = other.sent.filter((s) => s.init.method === 'POST').map((s) => String(s.init.body));
+    expect(verdictsSent.some((body) => body.includes(hashOf(9)))).toBe(true);
+    // The limit is 10 and a leased batch is answered in full: 4 more hashes at most.
+    expect(assessedByGreedy).toBeGreaterThanOrEqual(10);
+    expect(assessedByGreedy).toBeLessThanOrEqual(10 + 4);
   });
 });
