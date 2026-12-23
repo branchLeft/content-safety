@@ -26,6 +26,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+const PIN = 'a'.repeat(64);
+
 /** Writes a service-shaped configuration whose hash source is the loopback stub. */
 async function writeConfig(timeoutMs: number, username = SENTINEL_USERNAME, password = SENTINEL_PASSWORD) {
   const usernameFile = join(dir, 'username');
@@ -45,7 +47,17 @@ async function writeConfig(timeoutMs: number, username = SENTINEL_USERNAME, pass
       channel: { signingKeyFile: keyFile },
       cache: { negativeTtlMs: 60_000 },
       audit: { file: join(dir, 'audit.jsonl') },
-      hosts: [{ id: 'HOST_A', kind: 'demo', safety: { near: true, exact: true }, endpoint: 'https://HOST_A.example.invalid' }],
+      hosts: [
+        {
+          id: 'HOST_A',
+          kind: 'demo',
+          safety: { near: true, exact: true },
+          endpoint: 'https://host-a.example.invalid',
+          pin: PIN,
+          maxHashesPerMinute: 600,
+          maxHashesPerDay: 10_000,
+        },
+      ],
     })
   );
   return configPath;
