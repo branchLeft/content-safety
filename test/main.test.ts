@@ -180,9 +180,10 @@ describe('runMain and the hash source gauge', () => {
     rig = await startRig();
     const textfile = join(rig.dir, 'safety.prom');
     await writeFile(textfile, renderHashSourceGauge(true));
+    const absentPassword = join(rig.dir, 'absent-password');
     const path = await configFile(rig, (c) => {
       c.hashSourceGauge = { textfile, failuresBeforeDown: 3 };
-      c.arachnid.passwordFile = join(rig.dir, 'absent-password');
+      c.arachnid.passwordFile = absentPassword;
     });
     const run = io();
 
