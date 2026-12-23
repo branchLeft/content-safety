@@ -89,6 +89,26 @@ describe('HashSourceGauge', () => {
     expect(seen.published).toEqual([true, false, true]);
   });
 
+  it('ends on up when the source recovers while the down write is still going', async () => {
+    const published: boolean[] = [];
+    let release = (): void => undefined;
+    const g = new HashSourceGauge({
+      failuresBeforeDown: 1,
+      publish: async (up) => {
+        if (!up) await new Promise<void>((resolve) => (release = resolve));
+        published.push(up);
+      },
+      onPublishError: () => undefined,
+    });
+    await g.start(true);
+    g.recordFailure();
+    await settle();
+    g.recordSuccess();
+    release();
+    await settle();
+    expect(published).toEqual([true, false, true]);
+  });
+
   it('keeps its last state when no lookup happens', async () => {
     const seen = recorder();
     const g = gauge(1, seen);

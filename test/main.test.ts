@@ -182,7 +182,7 @@ describe('runMain and the hash source gauge', () => {
     await writeFile(textfile, renderHashSourceGauge(true));
     const path = await configFile(rig, (c) => {
       c.hashSourceGauge = { textfile, failuresBeforeDown: 3 };
-      delete c.arachnid.passwordFile;
+      c.arachnid.passwordFile = join(rig.dir, 'absent-password');
     });
     const run = io();
 

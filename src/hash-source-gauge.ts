@@ -66,8 +66,6 @@ export class HashSourceGauge {
   readonly #failuresBeforeDown: number;
   readonly #publish: (up: boolean) => Promise<void>;
   readonly #onPublishError: (reason: string) => void;
-  /** The state lookups want. Updated at once, so the latest change wins the queue. */
-  #desired = true;
   /** The state the file holds: set only after a write succeeds, so a failed write is tried again. */
   #written: boolean | undefined = undefined;
   #consecutiveFailures = 0;
@@ -87,8 +85,7 @@ export class HashSourceGauge {
    * first lookup. A failure here is thrown.
    */
   start(startingUp: boolean): Promise<void> {
-    this.#desired = startingUp;
-    return this.#write();
+    return this.#write(startingUp);
   }
 
   recordSuccess(): void {
@@ -102,10 +99,7 @@ export class HashSourceGauge {
   }
 
   #set(up: boolean): void {
-    this.#desired = up;
-    // A file that already holds this state needs no write; one that does not is written again here.
-    if (up === this.#written) return;
-    this.#write().catch((error: unknown) => {
+    this.#write(up).catch((error: unknown) => {
       try {
         this.#onPublishError(error instanceof Error ? error.message : 'unknown error');
       } catch {
@@ -115,15 +109,14 @@ export class HashSourceGauge {
   }
 
   /**
-   * Writes the state wanted at the time the write runs, in queue order. The remembered state moves
-   * only on success, so a failed write leaves the file's old state recorded and the next change retries.
+   * Writes changes in the order lookups made them, skipping a state the file already holds. The
+   * remembered state moves only on success, so a failed write is tried again by the next lookup.
    */
-  #write(): Promise<void> {
+  #write(up: boolean): Promise<void> {
     const written = this.#queue.then(async () => {
-      const target = this.#desired;
-      if (target === this.#written) return;
-      await this.#publish(target);
-      this.#written = target;
+      if (up === this.#written) return;
+      await this.#publish(up);
+      this.#written = up;
     });
     this.#queue = written.catch(() => undefined);
     return written;
