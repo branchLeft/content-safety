@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   HASH_SOURCE_GAUGE,
   HashSourceGauge,
+  readStartingState,
   renderHashSourceGauge,
   writeTextfileAtomic,
 } from '../src/hash-source-gauge.js';
@@ -31,14 +32,29 @@ function recorder(): Recorder {
 describe('HashSourceGauge', () => {
   it('starts up and writes its starting state once', async () => {
     const seen = recorder();
-    await gauge(3, seen).start();
+    await gauge(3, seen).start(true);
     expect(seen.published).toEqual([true]);
+  });
+
+  it('starts down when it is told the source was down, so a restart does not resolve the page', async () => {
+    const seen = recorder();
+    const g = gauge(3, seen);
+    await g.start(false);
+    expect(seen.published).toEqual([false]);
+    g.recordFailure();
+    g.recordFailure();
+    g.recordFailure();
+    await settle();
+    expect(seen.published).toEqual([false]);
+    g.recordSuccess();
+    await settle();
+    expect(seen.published).toEqual([false, true]);
   });
 
   it('does not flap on one failure, and goes down on the configured consecutive run', async () => {
     const seen = recorder();
     const g = gauge(3, seen);
-    await g.start();
+    await g.start(true);
     g.recordFailure();
     g.recordFailure();
     await settle();
@@ -51,7 +67,7 @@ describe('HashSourceGauge', () => {
   it('resets the run on a success, so separated failures never reach the threshold', async () => {
     const seen = recorder();
     const g = gauge(3, seen);
-    await g.start();
+    await g.start(true);
     g.recordFailure();
     g.recordFailure();
     g.recordSuccess();
@@ -64,7 +80,7 @@ describe('HashSourceGauge', () => {
   it('comes back up on one success after going down, and writes only on change', async () => {
     const seen = recorder();
     const g = gauge(1, seen);
-    await g.start();
+    await g.start(true);
     g.recordFailure();
     g.recordFailure();
     g.recordSuccess();
@@ -76,7 +92,7 @@ describe('HashSourceGauge', () => {
   it('keeps its last state when no lookup happens', async () => {
     const seen = recorder();
     const g = gauge(1, seen);
-    await g.start();
+    await g.start(true);
     await settle();
     expect(seen.published).toEqual([true]);
   });
@@ -92,7 +108,7 @@ describe('HashSourceGauge', () => {
       },
       onPublishError: (reason) => seen.errors.push(reason),
     });
-    await g.start();
+    await g.start(true);
     g.recordFailure();
     await settle();
     expect(seen.errors).toEqual(['disk full']);
@@ -138,6 +154,39 @@ describe('writeTextfileAtomic', () => {
   it('throws, and leaves the old file, when the directory is missing', async () => {
     const path = join(dir, 'absent', 'safety.prom');
     await expect(writeTextfileAtomic(path, 'x')).rejects.toThrow();
+  });
+});
+
+describe('readStartingState', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'gauge-start-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('starts up when there is no file, since nothing has failed yet', async () => {
+    expect(await readStartingState(join(dir, 'absent.prom'))).toBe(true);
+  });
+
+  it('starts down when the file left by the last run says the source was down', async () => {
+    const path = join(dir, 'safety.prom');
+    await writeFile(path, renderHashSourceGauge(false));
+    expect(await readStartingState(path)).toBe(false);
+  });
+
+  it('starts up when the file left by the last run says the source was up', async () => {
+    const path = join(dir, 'safety.prom');
+    await writeFile(path, renderHashSourceGauge(true));
+    expect(await readStartingState(path)).toBe(true);
+  });
+
+  it('refuses to start when the file exists but cannot be read, rather than guess up', async () => {
+    // A directory at the path is present but not readable as a file.
+    await expect(readStartingState(dir)).rejects.toThrow('cannot be read');
   });
 });
 

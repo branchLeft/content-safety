@@ -1,4 +1,4 @@
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 
 export const HASH_SOURCE_GAUGE = 'safety_hash_source_up';
 
@@ -17,6 +17,22 @@ export function renderHashSourceGauge(up: boolean): string {
     `${HASH_SOURCE_GAUGE} ${up ? '1' : '0'}`,
     '',
   ].join('\n');
+}
+
+/**
+ * The state a restarted service starts in: down only when the file it left says the source was down.
+ * A file that is absent starts up, since nothing has failed yet. A file that cannot be read stops the
+ * start, because guessing "up" would resolve a page the service has not yet seen answered.
+ */
+export async function readStartingState(path: string): Promise<boolean> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true;
+    throw new HashSourceGaugeError(`hash source gauge: ${path} cannot be read`);
+  }
+  return !new RegExp(`^${HASH_SOURCE_GAUGE} 0$`, 'm').test(text);
 }
 
 /** Replaces the file whole or not at all, so a reader sees the old text or the new, never a part. */
@@ -63,9 +79,13 @@ export class HashSourceGauge {
     this.#onPublishError = options.onPublishError;
   }
 
-  /** Writes the starting state so the file exists before the first lookup. A failure here is thrown. */
-  start(): Promise<void> {
-    return this.#enqueue(true);
+  /**
+   * Sets the starting state, from readStartingState, and writes it so the file exists before the
+   * first lookup. A failure here is thrown.
+   */
+  start(startingUp: boolean): Promise<void> {
+    this.#up = startingUp;
+    return this.#enqueue(startingUp);
   }
 
   recordSuccess(): void {

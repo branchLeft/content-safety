@@ -116,7 +116,9 @@ export class PdqKnownMaterialCheck implements BatchCheck<PdqHash> {
         this.#report('timeout');
         return hashes.map(unavailable);
       }
-      this.#succeeded();
+      // An answer with nothing in it is what an unreadable body looks like, so it is a failure, not a success.
+      if (answered.size === 0) this.#report('unreadable-answer');
+      else this.#succeeded();
       return hashes.map((hash) => {
         const result = answered.get(hash);
         if (result === undefined) return unavailable(hash);

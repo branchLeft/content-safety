@@ -3,7 +3,13 @@ import { openAuditFile } from './audit-file.js';
 import { JsonLinesAuditSink } from './audit.js';
 import type { HostConfig, ServiceConfig } from './config.js';
 import { basicAuthorization, readSecretFile } from './credential.js';
-import { HashSourceGauge, HashSourceGaugeError, renderHashSourceGauge, writeTextfileAtomic } from './hash-source-gauge.js';
+import {
+  HashSourceGauge,
+  HashSourceGaugeError,
+  readStartingState,
+  renderHashSourceGauge,
+  writeTextfileAtomic,
+} from './hash-source-gauge.js';
 import { HostChannel, type Logger } from './host-channel.js';
 import { pinnedFetch } from './pinned-fetch.js';
 import { PdqKnownMaterialCheck } from './pdq-known-material-check.js';
@@ -120,7 +126,7 @@ async function startGauge(config: ServiceConfig, log: Logger): Promise<HashSourc
     },
     onPublishError: (reason) => log('hash-source-gauge-failed', { reason }),
   });
-  await gauge.start();
+  await gauge.start(await readStartingState(textfile));
   return gauge;
 }
 
