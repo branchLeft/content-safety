@@ -25,6 +25,8 @@ export interface PdqKnownMaterialCheckOptions {
    * `unavailable` either way; this only says why. A throw from it is ignored.
    */
   readonly onLookupFailure?: (outcome: string) => void;
+  /** Called once for each lookup that answers, whether or not it matched anything. A throw from it is ignored. */
+  readonly onLookupSuccess?: () => void;
 }
 
 const DEFAULT_MAX_BATCH = 100;
@@ -44,6 +46,7 @@ export class PdqKnownMaterialCheck implements BatchCheck<PdqHash> {
   readonly #cacheTimeoutMs: number;
   readonly #maxBatch: number;
   readonly #onLookupFailure: ((outcome: string) => void) | undefined;
+  readonly #onLookupSuccess: (() => void) | undefined;
 
   constructor(options: PdqKnownMaterialCheckOptions) {
     if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
@@ -59,6 +62,7 @@ export class PdqKnownMaterialCheck implements BatchCheck<PdqHash> {
     this.#cacheTimeoutMs = assertBudget('cacheTimeoutMs', options.cacheTimeoutMs ?? DEFAULT_CACHE_TIMEOUT_MS);
     this.#maxBatch = maxBatch;
     this.#onLookupFailure = options.onLookupFailure;
+    this.#onLookupSuccess = options.onLookupSuccess;
   }
 
   async run(subject: PdqHash): Promise<Verdict> {
@@ -112,6 +116,7 @@ export class PdqKnownMaterialCheck implements BatchCheck<PdqHash> {
         this.#report('timeout');
         return hashes.map(unavailable);
       }
+      this.#succeeded();
       return hashes.map((hash) => {
         const result = answered.get(hash);
         if (result === undefined) return unavailable(hash);
@@ -135,6 +140,14 @@ export class PdqKnownMaterialCheck implements BatchCheck<PdqHash> {
       this.#onLookupFailure?.(outcome);
     } catch {
       // A log that cannot be written must not change a verdict.
+    }
+  }
+
+  #succeeded(): void {
+    try {
+      this.#onLookupSuccess?.();
+    } catch {
+      // A gauge that cannot be told must not change a verdict.
     }
   }
 

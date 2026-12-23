@@ -1,0 +1,99 @@
+import { rename, rm, writeFile } from 'node:fs/promises';
+
+export const HASH_SOURCE_GAUGE = 'safety_hash_source_up';
+
+export class HashSourceGaugeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HashSourceGaugeError';
+  }
+}
+
+/** A node_exporter textfile holding one gauge: 1 while the hash source is up, 0 once it is down. */
+export function renderHashSourceGauge(up: boolean): string {
+  return [
+    `# HELP ${HASH_SOURCE_GAUGE} 1 while the hash source answers lookups, 0 after consecutive failures.`,
+    `# TYPE ${HASH_SOURCE_GAUGE} gauge`,
+    `${HASH_SOURCE_GAUGE} ${up ? '1' : '0'}`,
+    '',
+  ].join('\n');
+}
+
+/** Replaces the file whole or not at all, so a reader sees the old text or the new, never a part. */
+export async function writeTextfileAtomic(path: string, text: string): Promise<void> {
+  // The temporary name must not end in .prom, or the collector could read it half-written.
+  const temporary = `${path}.${String(process.pid)}.tmp`;
+  try {
+    await writeFile(temporary, text, { mode: 0o644 });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export interface HashSourceGaugeOptions {
+  /** Consecutive failed lookups before the gauge reads 0. A success always reads 1 again. */
+  readonly failuresBeforeDown: number;
+  /** Writes the state. Called once at start, then only when the state changes. */
+  readonly publish: (up: boolean) => Promise<void>;
+  /** Called with the reason when a change could not be written. The gauge keeps its state either way. */
+  readonly onPublishError: (reason: string) => void;
+}
+
+/**
+ * Holds the hash source's state. It starts up: nothing has failed yet. Only lookups
+ * move it, so with no traffic it keeps its last state, and a source that is down
+ * while nothing asks it is seen at the next lookup, not before.
+ */
+export class HashSourceGauge {
+  readonly #failuresBeforeDown: number;
+  readonly #publish: (up: boolean) => Promise<void>;
+  readonly #onPublishError: (reason: string) => void;
+  #up = true;
+  #consecutiveFailures = 0;
+  #queue: Promise<void> = Promise.resolve();
+
+  constructor(options: HashSourceGaugeOptions) {
+    if (!Number.isInteger(options.failuresBeforeDown) || options.failuresBeforeDown < 1) {
+      throw new RangeError('failuresBeforeDown must be a positive integer');
+    }
+    this.#failuresBeforeDown = options.failuresBeforeDown;
+    this.#publish = options.publish;
+    this.#onPublishError = options.onPublishError;
+  }
+
+  /** Writes the starting state so the file exists before the first lookup. A failure here is thrown. */
+  start(): Promise<void> {
+    return this.#enqueue(true);
+  }
+
+  recordSuccess(): void {
+    this.#consecutiveFailures = 0;
+    this.#set(true);
+  }
+
+  recordFailure(): void {
+    this.#consecutiveFailures += 1;
+    if (this.#consecutiveFailures >= this.#failuresBeforeDown) this.#set(false);
+  }
+
+  #set(up: boolean): void {
+    if (up === this.#up) return;
+    this.#up = up;
+    this.#enqueue(up).catch((error: unknown) => {
+      try {
+        this.#onPublishError(error instanceof Error ? error.message : 'unknown error');
+      } catch {
+        // A log that cannot be written must not change a verdict.
+      }
+    });
+  }
+
+  /** Writes in the order the states changed, so the file always ends on the latest one. */
+  #enqueue(up: boolean): Promise<void> {
+    const written = this.#queue.then(() => this.#publish(up));
+    this.#queue = written.catch(() => undefined);
+    return written;
+  }
+}

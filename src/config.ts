@@ -50,7 +50,15 @@ export interface ServiceConfig {
   /** Append-only JSON lines: the one thing that must survive a restart. */
   readonly audit: { readonly file: string };
   readonly shutdownGraceMs: number;
+  /** Absent means no gauge is written. */
+  readonly hashSourceGauge?: HashSourceGaugeConfig;
   readonly hosts: readonly HostConfig[];
+}
+
+export interface HashSourceGaugeConfig {
+  /** A path ending in .prom, in a directory the node_exporter textfile collector reads. */
+  readonly textfile: string;
+  readonly failuresBeforeDown: number;
 }
 
 // None of these names a real file or host. Budgets are incidental: the
@@ -63,6 +71,7 @@ const DEFAULTS = {
   backoffBaseMs: 1_000,
   backoffMaxMs: 30_000,
   shutdownGraceMs: 10_000,
+  hashSourceFailuresBeforeDown: 3,
 } as const;
 
 const HOST_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -89,7 +98,11 @@ export async function loadConfig(path: string): Promise<ServiceConfig> {
 
 export function parseConfig(input: unknown): ServiceConfig {
   const root = object(input, 'config');
-  noUnknownKeys(root, ['arachnid', 'channel', 'cache', 'audit', 'shutdownGraceMs', 'hosts'], 'config');
+  noUnknownKeys(
+    root,
+    ['arachnid', 'channel', 'cache', 'audit', 'shutdownGraceMs', 'hashSourceGauge', 'hosts'],
+    'config'
+  );
 
   const arachnid = object(root.arachnid, 'arachnid');
   noUnknownKeys(arachnid, ['baseUrl', 'usernameFile', 'passwordFile', 'timeoutMs', 'maxBatchSize'], 'arachnid');
@@ -144,7 +157,22 @@ export function parseConfig(input: unknown): ServiceConfig {
     },
     audit: { file: filePath(audit.file, 'audit.file') },
     shutdownGraceMs: nonNegativeNumber(root.shutdownGraceMs ?? DEFAULTS.shutdownGraceMs, 'shutdownGraceMs'),
+    ...(root.hashSourceGauge === undefined ? {} : { hashSourceGauge: hashSourceGaugeOf(root.hashSourceGauge) }),
     hosts: hosts(root.hosts),
+  };
+}
+
+function hashSourceGaugeOf(value: unknown): HashSourceGaugeConfig {
+  const gauge = object(value, 'hashSourceGauge');
+  noUnknownKeys(gauge, ['textfile', 'failuresBeforeDown'], 'hashSourceGauge');
+  const textfile = filePath(gauge.textfile, 'hashSourceGauge.textfile');
+  if (!textfile.endsWith('.prom')) throw new ConfigError('config: hashSourceGauge.textfile must end in .prom');
+  return {
+    textfile,
+    failuresBeforeDown:
+      gauge.failuresBeforeDown === undefined
+        ? DEFAULTS.hashSourceFailuresBeforeDown
+        : positiveInteger(gauge.failuresBeforeDown, 'hashSourceGauge.failuresBeforeDown'),
   };
 }
 

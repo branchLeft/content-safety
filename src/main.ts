@@ -1,6 +1,7 @@
 import { AuditFileError } from './audit-file.js';
 import { ConfigError, loadConfig } from './config.js';
 import { SecretFileError } from './credential.js';
+import { HashSourceGaugeError } from './hash-source-gauge.js';
 import type { LogFields, Logger } from './host-channel.js';
 import { startService, type StartDeps } from './service-runner.js';
 
@@ -42,7 +43,10 @@ export async function runMain(
     // Only errors this service builds carry a message written to be shown:
     // anything else is named by its class so no foreign text is logged.
     const known =
-      error instanceof ConfigError || error instanceof SecretFileError || error instanceof AuditFileError;
+      error instanceof ConfigError ||
+      error instanceof SecretFileError ||
+      error instanceof AuditFileError ||
+      error instanceof HashSourceGaugeError;
     log('refused-to-start', { reason: known ? error.message : errorClass(error) });
     return 1;
   }
