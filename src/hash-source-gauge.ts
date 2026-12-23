@@ -66,7 +66,10 @@ export class HashSourceGauge {
   readonly #failuresBeforeDown: number;
   readonly #publish: (up: boolean) => Promise<void>;
   readonly #onPublishError: (reason: string) => void;
-  #up = true;
+  /** The state lookups want. Updated at once, so the latest change wins the queue. */
+  #desired = true;
+  /** The state the file holds: set only after a write succeeds, so a failed write is tried again. */
+  #written: boolean | undefined = undefined;
   #consecutiveFailures = 0;
   #queue: Promise<void> = Promise.resolve();
 
@@ -84,8 +87,8 @@ export class HashSourceGauge {
    * first lookup. A failure here is thrown.
    */
   start(startingUp: boolean): Promise<void> {
-    this.#up = startingUp;
-    return this.#enqueue(startingUp);
+    this.#desired = startingUp;
+    return this.#write();
   }
 
   recordSuccess(): void {
@@ -99,9 +102,10 @@ export class HashSourceGauge {
   }
 
   #set(up: boolean): void {
-    if (up === this.#up) return;
-    this.#up = up;
-    this.#enqueue(up).catch((error: unknown) => {
+    this.#desired = up;
+    // A file that already holds this state needs no write; one that does not is written again here.
+    if (up === this.#written) return;
+    this.#write().catch((error: unknown) => {
       try {
         this.#onPublishError(error instanceof Error ? error.message : 'unknown error');
       } catch {
@@ -110,9 +114,17 @@ export class HashSourceGauge {
     });
   }
 
-  /** Writes in the order the states changed, so the file always ends on the latest one. */
-  #enqueue(up: boolean): Promise<void> {
-    const written = this.#queue.then(() => this.#publish(up));
+  /**
+   * Writes the state wanted at the time the write runs, in queue order. The remembered state moves
+   * only on success, so a failed write leaves the file's old state recorded and the next change retries.
+   */
+  #write(): Promise<void> {
+    const written = this.#queue.then(async () => {
+      const target = this.#desired;
+      if (target === this.#written) return;
+      await this.#publish(target);
+      this.#written = target;
+    });
     this.#queue = written.catch(() => undefined);
     return written;
   }

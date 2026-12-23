@@ -115,9 +115,71 @@ describe('HashSourceGauge', () => {
     expect(calls).toBe(2);
   });
 
+  it('retries a write that failed, at the next lookup, so the file does not keep the old state', async () => {
+    const seen = recorder();
+    let failNext = false;
+    const g = new HashSourceGauge({
+      failuresBeforeDown: 1,
+      publish: async (up) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('disk full');
+        }
+        seen.published.push(up);
+      },
+      onPublishError: (reason) => seen.errors.push(reason),
+    });
+    await g.start(true);
+    failNext = true;
+    g.recordFailure();
+    await settle();
+    expect(seen.errors).toEqual(['disk full']);
+    expect(seen.published).toEqual([true]);
+    g.recordFailure();
+    await settle();
+    expect(seen.published).toEqual([true, false]);
+  });
+
   it('refuses a threshold that is not a positive integer', () => {
     expect(() => gauge(0, recorder())).toThrow(RangeError);
     expect(() => gauge(1.5, recorder())).toThrow(RangeError);
+  });
+});
+
+describe('HashSourceGauge on disk', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'gauge-retry-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('a write that fails once, then succeeds, ends with 0 on disk', async () => {
+    const path = join(dir, 'safety.prom');
+    let failNext = false;
+    const g = new HashSourceGauge({
+      failuresBeforeDown: 1,
+      publish: async (up) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error('disk full');
+        }
+        await writeTextfileAtomic(path, renderHashSourceGauge(up));
+      },
+      onPublishError: () => undefined,
+    });
+    await g.start(true);
+    expect(await readFile(path, 'utf8')).toContain(`${HASH_SOURCE_GAUGE} 1`);
+    failNext = true;
+    g.recordFailure();
+    await settle();
+    expect(await readFile(path, 'utf8')).toContain(`${HASH_SOURCE_GAUGE} 1`);
+    g.recordFailure();
+    await waitForValue(path, 0);
+    expect(await readFile(path, 'utf8')).toContain(`${HASH_SOURCE_GAUGE} 0`);
   });
 });
 
@@ -189,6 +251,14 @@ describe('readStartingState', () => {
     await expect(readStartingState(dir)).rejects.toThrow('cannot be read');
   });
 });
+
+/** Polls until the file holds the value, since a file write takes more than a few ticks. */
+async function waitForValue(path: string, value: 0 | 1): Promise<void> {
+  for (let i = 0; i < 200; i += 1) {
+    if ((await readFile(path, 'utf8')).includes(`${HASH_SOURCE_GAUGE} ${String(value)}`)) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 /** Lets queued writes run, since publishing is asynchronous. */
 async function settle(): Promise<void> {

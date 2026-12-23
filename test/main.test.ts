@@ -1,6 +1,7 @@
-import { chmod, rm, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderHashSourceGauge } from '../src/hash-source-gauge.js';
 import { CONFIG_ENV, runMain } from '../src/main.js';
 import { hashOf } from './helpers/fixtures.js';
 import { SENTINEL_PASSWORD, SENTINEL_USERNAME, startRig, type Rig } from './helpers/rig.js';
@@ -171,5 +172,41 @@ describe('runMain and the audit file', () => {
 
     expect(run.lines.join('\n')).toContain('readable by group or others');
     expect(rig.host.requests).toHaveLength(0);
+  });
+});
+
+describe('runMain and the hash source gauge', () => {
+  it('writes 0 to the gauge before it exits when start-up fails, so a bad secret never leaves it at 1', async () => {
+    rig = await startRig();
+    const textfile = join(rig.dir, 'safety.prom');
+    await writeFile(textfile, renderHashSourceGauge(true));
+    const path = await configFile(rig, (c) => {
+      c.hashSourceGauge = { textfile, failuresBeforeDown: 3 };
+      delete c.arachnid.passwordFile;
+    });
+    const run = io();
+
+    expect(await runMain(['--config', path], {}, run.api)).toBe(1);
+
+    expect(await readFile(textfile, 'utf8')).toContain('safety_hash_source_up 0');
+    expect(run.lines.join('\n')).toContain('refused-to-start');
+  });
+
+  it('starts in the state the gauge file left: down after a 0, up after a 1', async () => {
+    for (const left of [false, true]) {
+      rig = await startRig();
+      const textfile = join(rig.dir, 'safety.prom');
+      await writeFile(textfile, renderHashSourceGauge(left));
+      const path = await configFile(rig, (c) => {
+        c.hashSourceGauge = { textfile, failuresBeforeDown: 3 };
+      });
+      const run = io();
+
+      expect(await runMain(['--config', path], {}, run.api)).toBe(0);
+
+      expect(await readFile(textfile, 'utf8')).toContain(`safety_hash_source_up ${left ? 1 : 0}`);
+      await rig.dispose();
+      rig = undefined;
+    }
   });
 });

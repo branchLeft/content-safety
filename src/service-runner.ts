@@ -36,11 +36,29 @@ export interface RunningService {
   stop(): Promise<void>;
 }
 
+/** Starts the service; any failure first writes the hash source gauge down. */
+export async function startService(config: ServiceConfig, deps: StartDeps): Promise<RunningService> {
+  try {
+    return await startUnguarded(config, deps);
+  } catch (error) {
+    // The process is about to exit, so the gauge must not keep a value from before the failure.
+    await writeDownIfConfigured(config);
+    throw error;
+  }
+}
+
+/** Writes 0 on a best-effort basis: a directory that cannot be written must not hide the start-up error. */
+async function writeDownIfConfigured(config: ServiceConfig): Promise<void> {
+  const setting = config.hashSourceGauge;
+  if (setting === undefined) return;
+  await writeTextfileAtomic(setting.textfile, renderHashSourceGauge(false)).catch(() => undefined);
+}
+
 /**
  * Reads every secret and opens the audit file before dialling anything, so
  * a missing credential stops the process before it asks anyone for anything.
  */
-export async function startService(config: ServiceConfig, deps: StartDeps): Promise<RunningService> {
+async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<RunningService> {
   const username = await readSecretFile(config.arachnid.usernameFile, 'hash source username');
   const password = await readSecretFile(config.arachnid.passwordFile, 'hash source password', {
     stripLineEndingOnly: true,
