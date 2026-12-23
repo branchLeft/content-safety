@@ -15,7 +15,8 @@
     "build": "tsc -p tsconfig.build.json",
     "test:unit": "vitest run",
     "coverage": "vitest run --coverage",
-    "start": "node dist/bin.js"
+    "start": "node dist/bin.js",
+    "answer-time-probe": "tsc -p tsconfig.probe.json && node dist-probe/scripts/answer-time-probe-cli.js"
   },
   "devDependencies": {
     "@branchleft/ghost-platform-render-core": "0.1.1",

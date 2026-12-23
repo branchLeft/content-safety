@@ -1,0 +1,13 @@
+{
+  // Builds the answer-time probe and the service client it imports, into a
+  // directory the service image never copies. Run with `npm run answer-time-probe`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": false,
+    "rootDir": ".",
+    "outDir": "dist-probe"
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts"],
+  "exclude": ["test/**/*.ts"]
+}
