@@ -344,3 +344,56 @@ describe('PdqKnownMaterialCheck with an injected lookup', () => {
     expect(lookup.calls).toHaveLength(0);
   });
 });
+
+describe('PdqKnownMaterialCheck lookup outcomes', () => {
+  it('reports success for every answer, matched or not, and failure with its outcome', async () => {
+    const events: string[] = [];
+    let mode: 'answer' | 'http' = 'answer';
+    const lookup: PdqLookup = {
+      lookup: async () => {
+        if (mode === 'http') throw new HashLookupError('http-503');
+        return new Map([[hashOf(1), { classification: 'no-known-match' as const }]]);
+      },
+    };
+    const check = new PdqKnownMaterialCheck({
+      lookup,
+      cache: new InMemoryVerdictCache({ negativeTtlMs: DAY }),
+      timeoutMs: 1000,
+      onLookupFailure: (outcome) => events.push(`fail:${outcome}`),
+      onLookupSuccess: () => events.push('ok'),
+    });
+    await check.runBatch([hashOf(1)]);
+    mode = 'http';
+    await check.runBatch([hashOf(2)]);
+    expect(events).toEqual(['ok', 'fail:http-503']);
+  });
+
+  it('counts an answer with nothing in it as a failure, not a success', async () => {
+    const events: string[] = [];
+    const lookup: PdqLookup = { lookup: async () => new Map() };
+    const check = new PdqKnownMaterialCheck({
+      lookup,
+      cache: new InMemoryVerdictCache({ negativeTtlMs: DAY }),
+      timeoutMs: 1000,
+      onLookupFailure: (outcome) => events.push(`fail:${outcome}`),
+      onLookupSuccess: () => events.push('ok'),
+    });
+    const verdicts = await check.runBatch([hashOf(1)]);
+    expect(events).toEqual(['fail:unreadable-answer']);
+    expect(verdicts[0]?.classification).toBe('unavailable');
+  });
+
+  it('reports a timeout as a failure and no success', async () => {
+    const events: string[] = [];
+    const lookup: PdqLookup = { lookup: () => new Promise<never>(() => undefined) };
+    const check = new PdqKnownMaterialCheck({
+      lookup,
+      cache: new InMemoryVerdictCache({ negativeTtlMs: DAY }),
+      timeoutMs: 20,
+      onLookupFailure: (outcome) => events.push(`fail:${outcome}`),
+      onLookupSuccess: () => events.push('ok'),
+    });
+    await check.runBatch([hashOf(1)]);
+    expect(events).toEqual(['fail:timeout']);
+  });
+});

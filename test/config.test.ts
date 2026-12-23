@@ -272,3 +272,31 @@ describe('loadConfig', () => {
     }
   });
 });
+
+describe('parseConfig hashSourceGauge', () => {
+  it('is absent unless it is named, so no gauge is written by default', () => {
+    expect(parseConfig(valid()).hashSourceGauge).toBeUndefined();
+  });
+
+  it('reads the textfile and defaults the failure run', () => {
+    const config = parseConfig({ ...valid(), hashSourceGauge: { textfile: 'GAUGE_FILE_PATH.prom' } });
+    expect(config.hashSourceGauge).toEqual({ textfile: 'GAUGE_FILE_PATH.prom', failuresBeforeDown: 3 });
+  });
+
+  it('keeps a failure run it is given, and refuses a run that is not a positive integer', () => {
+    const config = parseConfig({ ...valid(), hashSourceGauge: { textfile: 'GAUGE_FILE_PATH.prom', failuresBeforeDown: 5 } });
+    expect(config.hashSourceGauge?.failuresBeforeDown).toBe(5);
+    for (const bad of [0, 1.5, '3']) {
+      expect(() =>
+        parseConfig({ ...valid(), hashSourceGauge: { textfile: 'GAUGE_FILE_PATH.prom', failuresBeforeDown: bad } })
+      ).toThrow(ConfigError);
+    }
+  });
+
+  it('refuses a textfile that is not .prom, and an unknown key inside the block', () => {
+    expect(() => parseConfig({ ...valid(), hashSourceGauge: { textfile: 'GAUGE_FILE_PATH' } })).toThrow(ConfigError);
+    expect(() =>
+      parseConfig({ ...valid(), hashSourceGauge: { textfile: 'GAUGE_FILE_PATH.prom', upload: true } })
+    ).toThrow(ConfigError);
+  });
+});

@@ -3,6 +3,13 @@ import { openAuditFile } from './audit-file.js';
 import { JsonLinesAuditSink } from './audit.js';
 import type { HostConfig, ServiceConfig } from './config.js';
 import { basicAuthorization, readSecretFile } from './credential.js';
+import {
+  HashSourceGauge,
+  HashSourceGaugeError,
+  readStartingState,
+  renderHashSourceGauge,
+  writeTextfileAtomic,
+} from './hash-source-gauge.js';
 import { HostChannel, type Logger } from './host-channel.js';
 import { pinnedFetch } from './pinned-fetch.js';
 import { PdqKnownMaterialCheck } from './pdq-known-material-check.js';
@@ -29,11 +36,29 @@ export interface RunningService {
   stop(): Promise<void>;
 }
 
+/** Starts the service; any failure first writes the hash source gauge down. */
+export async function startService(config: ServiceConfig, deps: StartDeps): Promise<RunningService> {
+  try {
+    return await startUnguarded(config, deps);
+  } catch (error) {
+    // The process is about to exit, so the gauge must not keep a value from before the failure.
+    await writeDownIfConfigured(config);
+    throw error;
+  }
+}
+
+/** Writes 0 on a best-effort basis: a directory that cannot be written must not hide the start-up error. */
+async function writeDownIfConfigured(config: ServiceConfig): Promise<void> {
+  const setting = config.hashSourceGauge;
+  if (setting === undefined) return;
+  await writeTextfileAtomic(setting.textfile, renderHashSourceGauge(false)).catch(() => undefined);
+}
+
 /**
  * Reads every secret and opens the audit file before dialling anything, so
  * a missing credential stops the process before it asks anyone for anything.
  */
-export async function startService(config: ServiceConfig, deps: StartDeps): Promise<RunningService> {
+async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<RunningService> {
   const username = await readSecretFile(config.arachnid.usernameFile, 'hash source username');
   const password = await readSecretFile(config.arachnid.passwordFile, 'hash source password', {
     stripLineEndingOnly: true,
@@ -42,6 +67,7 @@ export async function startService(config: ServiceConfig, deps: StartDeps): Prom
   const signingSeed = await readSecretFile(config.channel.signingKeyFile, 'request signing key');
   const signer = new RequestSigner(signingSeed);
   const auditFile = await openAuditFile(config.audit.file);
+  const gauge = await startGauge(config, deps.log);
 
   const client = new ArachnidPdqClient({
     baseUrl: config.arachnid.baseUrl,
@@ -56,7 +82,11 @@ export async function startService(config: ServiceConfig, deps: StartDeps): Prom
     lookup: client,
     cache,
     timeoutMs: config.arachnid.timeoutMs,
-    onLookupFailure: (outcome) => deps.log('hash-lookup-failed', { outcome }),
+    onLookupFailure: (outcome) => {
+      deps.log('hash-lookup-failed', { outcome });
+      gauge?.recordFailure();
+    },
+    onLookupSuccess: () => gauge?.recordSuccess(),
     ...(config.arachnid.maxBatchSize === undefined ? {} : { maxBatchSize: config.arachnid.maxBatchSize }),
   });
   const service = new SafetyService({
@@ -93,6 +123,29 @@ export async function startService(config: ServiceConfig, deps: StartDeps): Prom
       return stopped;
     },
   };
+}
+
+/**
+ * Starts the hash source gauge when a textfile is configured, and writes its starting state
+ * now, so a directory that cannot be written stops the process before any lookup.
+ */
+async function startGauge(config: ServiceConfig, log: Logger): Promise<HashSourceGauge | undefined> {
+  const setting = config.hashSourceGauge;
+  if (setting === undefined) return undefined;
+  const { textfile } = setting;
+  const gauge = new HashSourceGauge({
+    failuresBeforeDown: setting.failuresBeforeDown,
+    publish: async (up) => {
+      try {
+        await writeTextfileAtomic(textfile, renderHashSourceGauge(up));
+      } catch {
+        throw new HashSourceGaugeError(`hash source gauge: ${textfile} cannot be written`);
+      }
+    },
+    onPublishError: (reason) => log('hash-source-gauge-failed', { reason }),
+  });
+  await gauge.start(await readStartingState(textfile));
+  return gauge;
 }
 
 /** The pins of every other entry, minus any this entry accepts itself. */
