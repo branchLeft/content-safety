@@ -39,7 +39,7 @@ The configuration names five files and the hosts to dial:
   "arachnid": { "baseUrl": "https://HASH_SOURCE_ORIGIN", "usernameFile": "USERNAME_FILE_PATH", "passwordFile": "PASSWORD_FILE_PATH" },
   "channel": { "signingKeyFile": "SIGNING_KEY_FILE_PATH" },
   "cache": { "negativeTtlMs": 86400000 },
-  "audit": { "file": "AUDIT_FILE_PATH" },
+  "audit": { "file": "AUDIT_FILE_PATH", "lookups": { "file": "LOOKUPS_FILE_PATH", "maxBytes": 1048576, "maxFiles": 5 } },
   "hosts": [
     { "id": "HOST_ID", "kind": "demo", "safety": { "near": true, "exact": true }, "endpoint": "https://HOST_ORIGIN", "pin": "SHA256_OF_SPKI_HEX", "next_pin": "OPTIONAL_SHA256_OF_SPKI_HEX", "maxHashesPerMinute": 600, "maxHashesPerDay": 10000 }
   ]

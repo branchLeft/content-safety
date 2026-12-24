@@ -56,14 +56,25 @@ export interface ServiceConfig {
     readonly backoffMaxMs: number;
   };
   readonly cache: { readonly negativeTtlMs: number; readonly maxEntries?: number };
-  /** Append-only JSON lines: the one thing that must survive a restart. */
-  readonly audit: { readonly file: string };
+  /**
+   * Append-only JSON lines. `file` holds every match and every hold and is never deleted. `lookups` holds
+   * ordinary clean lookups and is rotated, so its size stays bounded.
+   */
+  readonly audit: { readonly file: string; readonly lookups: LookupsAuditConfig };
   readonly shutdownGraceMs: number;
   /** Absent means no gauge is written. */
   readonly hashSourceGauge?: HashSourceGaugeConfig;
   /** Absent means nothing listens: the service is then only a dialler, as before. */
   readonly localAnswer?: LocalAnswerConfig;
   readonly hosts: readonly HostConfig[];
+}
+
+export interface LookupsAuditConfig {
+  readonly file: string;
+  /** A file is renamed aside once a line would take it past this size. */
+  readonly maxBytes: number;
+  /** How many renamed-aside files are kept; the oldest is deleted. */
+  readonly maxFiles: number;
 }
 
 export interface LocalAnswerConfig {
@@ -142,7 +153,9 @@ export function parseConfig(input: unknown): ServiceConfig {
   const cache = object(root.cache, 'cache');
   noUnknownKeys(cache, ['negativeTtlMs', 'maxEntries'], 'cache');
   const audit = object(root.audit, 'audit');
-  noUnknownKeys(audit, ['file'], 'audit');
+  noUnknownKeys(audit, ['file', 'lookups'], 'audit');
+  const lookups = object(audit.lookups, 'audit.lookups');
+  noUnknownKeys(lookups, ['file', 'maxBytes', 'maxFiles'], 'audit.lookups');
 
   const backoffBaseMs = positiveNumber(channel.backoffBaseMs ?? DEFAULTS.backoffBaseMs, 'channel.backoffBaseMs');
   const backoffMaxMs = positiveNumber(channel.backoffMaxMs ?? DEFAULTS.backoffMaxMs, 'channel.backoffMaxMs');
@@ -158,6 +171,11 @@ export function parseConfig(input: unknown): ServiceConfig {
   const passwordFile = filePath(arachnid.passwordFile, 'arachnid.passwordFile');
   if (usernameFile === passwordFile) {
     throw new ConfigError('config: arachnid.usernameFile and arachnid.passwordFile must be different files');
+  }
+  const auditFile = filePath(audit.file, 'audit.file');
+  const lookupsFile = filePath(lookups.file, 'audit.lookups.file');
+  if (lookupsFile === auditFile) {
+    throw new ConfigError('config: audit.file and audit.lookups.file must be different files');
   }
 
   return {
@@ -182,11 +200,18 @@ export function parseConfig(input: unknown): ServiceConfig {
       negativeTtlMs,
       ...(cache.maxEntries === undefined ? {} : { maxEntries: positiveInteger(cache.maxEntries, 'cache.maxEntries') }),
     },
-    audit: { file: filePath(audit.file, 'audit.file') },
+    audit: {
+      file: auditFile,
+      lookups: {
+        file: lookupsFile,
+        maxBytes: positiveInteger(lookups.maxBytes, 'audit.lookups.maxBytes'),
+        maxFiles: positiveInteger(lookups.maxFiles, 'audit.lookups.maxFiles'),
+      },
+    },
     shutdownGraceMs: nonNegativeNumber(root.shutdownGraceMs ?? DEFAULTS.shutdownGraceMs, 'shutdownGraceMs'),
     ...(root.hashSourceGauge === undefined ? {} : { hashSourceGauge: hashSourceGaugeOf(root.hashSourceGauge) }),
     ...(root.localAnswer === undefined ? {} : { localAnswer: localAnswerOf(root.localAnswer) }),
-    hosts: hosts(root.hosts),
+    hosts: hosts(root.hosts, root.localAnswer !== undefined),
   };
 }
 
@@ -237,7 +262,13 @@ function localAnswerOf(value: unknown): LocalAnswerConfig {
   };
 }
 
-function hosts(value: unknown): readonly HostConfig[] {
+function hosts(value: unknown, local: boolean): readonly HostConfig[] {
+  if (local) {
+    // Local mode dials no host: a host list is absent or empty, never named.
+    if (value === undefined) return [];
+    if (Array.isArray(value) && value.length === 0) return [];
+    throw new ConfigError('config: hosts must be absent or empty in local mode: local mode dials no host');
+  }
   if (!Array.isArray(value) || value.length === 0) {
     throw new ConfigError('config: hosts must be a non-empty array');
   }
