@@ -59,3 +59,24 @@ export class JsonLinesAuditSink implements AuditSink {
     await this.#write(`${JSON.stringify(entry)}\n`);
   }
 }
+
+/** An ordinary lookup: a clean allow with no match. Anything else is a match or a hold and is kept whole. */
+export function isOrdinaryLookup(entry: AuditRecord): boolean {
+  return entry.decision.action === 'allow' && entry.classification === 'no-known-match' && entry.matchType === null;
+}
+
+/** Sends ordinary lookups to one writer and every other record to another. */
+export class RoutedAuditSink implements AuditSink {
+  readonly #lookups: (line: string) => Promise<void>;
+  readonly #matches: (line: string) => Promise<void>;
+
+  constructor(lookups: (line: string) => Promise<void>, matches: (line: string) => Promise<void>) {
+    this.#lookups = lookups;
+    this.#matches = matches;
+  }
+
+  async record(entry: AuditRecord): Promise<void> {
+    const line = `${JSON.stringify(entry)}\n`;
+    await (isOrdinaryLookup(entry) ? this.#lookups(line) : this.#matches(line));
+  }
+}

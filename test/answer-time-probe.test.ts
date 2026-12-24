@@ -46,7 +46,7 @@ async function writeConfig(timeoutMs: number, username = SENTINEL_USERNAME, pass
       arachnid: { baseUrl: stub.baseUrl, usernameFile, passwordFile, timeoutMs },
       channel: { signingKeyFile: keyFile },
       cache: { negativeTtlMs: 60_000 },
-      audit: { file: join(dir, 'audit.jsonl') },
+      audit: { file: join(dir, 'audit.jsonl'), lookups: { file: join(dir, 'lookups.jsonl'), maxBytes: 1_048_576, maxFiles: 2 } },
       hosts: [
         {
           id: 'HOST_A',

@@ -306,7 +306,7 @@ describe('the local answer configuration', () => {
     arachnid: { baseUrl: 'https://HASH_SOURCE.example', usernameFile: '/u', passwordFile: '/p', timeoutMs: 5000 },
     channel: { signingKeyFile: '/k' },
     cache: { negativeTtlMs: 60_000 },
-    audit: { file: '/a' },
+    audit: { file: '/a', lookups: { file: '/b', maxBytes: 1_048_576, maxFiles: 2 } },
     hosts: [
       {
         id: 'HOST_A',
@@ -318,13 +318,15 @@ describe('the local answer configuration', () => {
     ],
   };
 
+  const localBase = { ...base, hosts: [] };
+
   it('is off when unset, so nothing listens', () => {
     expect(parseConfig(base).localAnswer).toBeUndefined();
   });
 
   it('reads the socket, the estate and the bounds, with defaults', () => {
     const config = parseConfig({
-      ...base,
+      ...localBase,
       localAnswer: { socketPath: '/run/safety/answer.sock', kind: 'demo', safety: { near: true, exact: true } },
     });
     expect(config.localAnswer).toEqual({
@@ -339,11 +341,11 @@ describe('the local answer configuration', () => {
 
   it('refuses a relative path, an axis that is off, and an unknown key', () => {
     const local = { kind: 'demo', safety: { near: true, exact: true } };
-    expect(() => parseConfig({ ...base, localAnswer: { ...local, socketPath: 'answer.sock' } })).toThrow(ConfigError);
+    expect(() => parseConfig({ ...localBase, localAnswer: { ...local, socketPath: 'answer.sock' } })).toThrow(ConfigError);
     expect(() =>
-      parseConfig({ ...base, localAnswer: { ...local, socketPath: '/run/a.sock', safety: { near: true, exact: false } } })
+      parseConfig({ ...localBase, localAnswer: { ...local, socketPath: '/run/a.sock', safety: { near: true, exact: false } } })
     ).toThrow(ConfigError);
-    expect(() => parseConfig({ ...base, localAnswer: { ...local, socketPath: '/run/a.sock', port: 9 } })).toThrow(
+    expect(() => parseConfig({ ...localBase, localAnswer: { ...local, socketPath: '/run/a.sock', port: 9 } })).toThrow(
       ConfigError
     );
   });
