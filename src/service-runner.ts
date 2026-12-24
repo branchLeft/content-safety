@@ -69,10 +69,14 @@ async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<R
   const signingSeed = await readSecretFile(config.channel.signingKeyFile, 'request signing key');
   const signer = new RequestSigner(signingSeed);
   const matchesFile = await openAuditFile(config.audit.file);
-  const lookupsFile = await openRotatingAuditFile(config.audit.lookups.file, {
-    maxBytes: config.audit.lookups.maxBytes,
-    maxFiles: config.audit.lookups.maxFiles,
-  });
+  const lookupsConfig = config.audit.lookups;
+  const lookupsFile =
+    lookupsConfig === undefined
+      ? undefined
+      : await openRotatingAuditFile(lookupsConfig.file, {
+          maxBytes: lookupsConfig.maxBytes,
+          maxFiles: lookupsConfig.maxFiles,
+        });
   const gauge = await startGauge(config, deps.log);
 
   const client = new ArachnidPdqClient({
@@ -99,7 +103,7 @@ async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<R
     check,
     policy: new EstatePolicy(),
     audit: new RoutedAuditSink(
-      (line) => lookupsFile.write(line),
+      (line) => (lookupsFile === undefined ? matchesFile.write(line) : lookupsFile.write(line)),
       (line) => matchesFile.write(line)
     ),
   });
@@ -145,7 +149,7 @@ async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<R
       stopped ??= Promise.all([
         ...channels.map((channel) => channel.stop()),
         localAnswer?.stop() ?? Promise.resolve(),
-      ]).then(() => Promise.all([matchesFile.close(), lookupsFile.close()]).then(() => undefined));
+      ]).then(() => Promise.all([matchesFile.close(), lookupsFile?.close()]).then(() => undefined));
       return stopped;
     },
   };

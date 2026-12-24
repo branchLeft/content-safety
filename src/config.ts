@@ -58,9 +58,10 @@ export interface ServiceConfig {
   readonly cache: { readonly negativeTtlMs: number; readonly maxEntries?: number };
   /**
    * Append-only JSON lines. `file` holds every match and every hold and is never deleted. `lookups` holds
-   * ordinary clean lookups and is rotated, so its size stays bounded.
+   * ordinary clean lookups and is rotated, so its size stays bounded. Local mode requires `lookups`; elsewhere
+   * it is optional, and when absent ordinary lookups go to `file` as they always did.
    */
-  readonly audit: { readonly file: string; readonly lookups: LookupsAuditConfig };
+  readonly audit: { readonly file: string; readonly lookups?: LookupsAuditConfig };
   readonly shutdownGraceMs: number;
   /** Absent means no gauge is written. */
   readonly hashSourceGauge?: HashSourceGaugeConfig;
@@ -154,8 +155,11 @@ export function parseConfig(input: unknown): ServiceConfig {
   noUnknownKeys(cache, ['negativeTtlMs', 'maxEntries'], 'cache');
   const audit = object(root.audit, 'audit');
   noUnknownKeys(audit, ['file', 'lookups'], 'audit');
-  const lookups = object(audit.lookups, 'audit.lookups');
-  noUnknownKeys(lookups, ['file', 'maxBytes', 'maxFiles'], 'audit.lookups');
+  const lookups = audit.lookups === undefined ? undefined : object(audit.lookups, 'audit.lookups');
+  if (lookups !== undefined) noUnknownKeys(lookups, ['file', 'maxBytes', 'maxFiles'], 'audit.lookups');
+  if (lookups === undefined && root.localAnswer !== undefined) {
+    throw new ConfigError('config: audit.lookups is required in local mode');
+  }
 
   const backoffBaseMs = positiveNumber(channel.backoffBaseMs ?? DEFAULTS.backoffBaseMs, 'channel.backoffBaseMs');
   const backoffMaxMs = positiveNumber(channel.backoffMaxMs ?? DEFAULTS.backoffMaxMs, 'channel.backoffMaxMs');
@@ -173,8 +177,8 @@ export function parseConfig(input: unknown): ServiceConfig {
     throw new ConfigError('config: arachnid.usernameFile and arachnid.passwordFile must be different files');
   }
   const auditFile = filePath(audit.file, 'audit.file');
-  const lookupsFile = filePath(lookups.file, 'audit.lookups.file');
-  if (lookupsFile === auditFile) {
+  const lookupsFile = lookups === undefined ? undefined : filePath(lookups.file, 'audit.lookups.file');
+  if (lookupsFile !== undefined && lookupsFile === auditFile) {
     throw new ConfigError('config: audit.file and audit.lookups.file must be different files');
   }
 
@@ -202,11 +206,15 @@ export function parseConfig(input: unknown): ServiceConfig {
     },
     audit: {
       file: auditFile,
-      lookups: {
-        file: lookupsFile,
-        maxBytes: positiveInteger(lookups.maxBytes, 'audit.lookups.maxBytes'),
-        maxFiles: positiveInteger(lookups.maxFiles, 'audit.lookups.maxFiles'),
-      },
+      ...(lookups === undefined || lookupsFile === undefined
+        ? {}
+        : {
+            lookups: {
+              file: lookupsFile,
+              maxBytes: positiveInteger(lookups.maxBytes, 'audit.lookups.maxBytes'),
+              maxFiles: positiveInteger(lookups.maxFiles, 'audit.lookups.maxFiles'),
+            },
+          }),
     },
     shutdownGraceMs: nonNegativeNumber(root.shutdownGraceMs ?? DEFAULTS.shutdownGraceMs, 'shutdownGraceMs'),
     ...(root.hashSourceGauge === undefined ? {} : { hashSourceGauge: hashSourceGaugeOf(root.hashSourceGauge) }),

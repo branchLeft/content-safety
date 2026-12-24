@@ -323,9 +323,25 @@ describe('local mode', () => {
     expect(refusal(withChange((c) => (c.hosts = [])))).toContain('hosts must be a non-empty array');
   });
 
-  it('requires the ordinary-lookups file and its bounds', () => {
-    expect(refusal(withChange((c) => delete c.audit.lookups))).toContain('audit.lookups');
+  it('requires the ordinary-lookups file in local mode', () => {
+    expect(refusal(localConfig((c) => delete c.audit.lookups))).toContain('audit.lookups is required in local mode');
+  });
+
+  it('checks the ordinary-lookups file and its bounds wherever it is given', () => {
+    expect(refusal(localConfig((c) => (c.audit.lookups.maxFiles = 0)))).toContain('audit.lookups.maxFiles');
+    expect(refusal(localConfig((c) => (c.audit.lookups.file = c.audit.file)))).toContain('different files');
     expect(refusal(withChange((c) => (c.audit.lookups.maxFiles = 0)))).toContain('audit.lookups.maxFiles');
     expect(refusal(withChange((c) => (c.audit.lookups.file = c.audit.file)))).toContain('different files');
+  });
+});
+
+describe('ordinary-lookups file outside local mode', () => {
+  it('is optional: an audit section without it parses, and no lookups file is set', () => {
+    const config = parseConfig(withChange((c) => delete c.audit.lookups));
+    expect(config.audit).toEqual({ file: 'AUDIT_FILE_PATH' });
+  });
+
+  it('is used when it is given', () => {
+    expect(parseConfig(valid()).audit.lookups?.file).toBe('LOOKUPS_FILE_PATH');
   });
 });
