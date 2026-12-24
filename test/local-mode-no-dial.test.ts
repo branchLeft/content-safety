@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../src/config.js';
+import type { FetchLike } from '../src/arachnid-client.js';
 import { startService } from '../src/service-runner.js';
 
 let dir: string | undefined;
@@ -37,7 +38,7 @@ describe('local mode', () => {
       localAnswer: { socketPath: join(dir, 'answer.sock'), kind: 'tenant', safety: { near: true, exact: true } },
     });
 
-    const wrapHostFetch = vi.fn((pinned: typeof fetch) => pinned);
+    const wrapHostFetch = vi.fn((pinned: FetchLike): FetchLike => pinned);
     const running = await startService(config, { log: () => undefined, wrapHostFetch });
     try {
       expect(running.hosts).toBe(0);
