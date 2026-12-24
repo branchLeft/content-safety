@@ -23,7 +23,8 @@ The safety service for the branchLeft Ghost platform. It checks uploaded media a
 | `src/credential.ts` | Reads a secret from an owner-only file into a value that logs and serialises as a placeholder, and joins the username and password into the Basic header value. |
 | `src/config.ts` | The service's configuration file: strict, with no default that names a file, host or address. |
 | `src/audit-file.ts` | The audit trail as an append-only, synced, owner-only file. |
-| `src/service-runner.ts`, `src/main.ts`, `src/bin.ts` | The process: read both secrets, open the audit file, dial every host, stop on a signal. |
+| `src/local-answer.ts`, `src/local-answer-wire.ts` | The one listener: a Unix socket the storage gateway asks on the same server, one question and one answer per connection. Off unless configured. The contract is [src/local-answer.md](src/local-answer.md). |
+| `src/service-runner.ts`, `src/main.ts`, `src/bin.ts` | The process: read both secrets, open the audit file, dial every host, start the local answer if configured, stop on a signal. |
 
 ## Running it
 
@@ -56,7 +57,7 @@ The configuration names five files and the hosts to dial:
 
 ### As an image
 
-- Entrypoint `node dist/bin.js`, as uid:gid 1000:1000 (`USER 1000:1000`). The image exposes no port: the service only dials.
+- Entrypoint `node dist/bin.js`, as uid:gid 1000:1000 (`USER 1000:1000`). The image exposes no network port: the service dials the hosts, and its only listener is the local answer socket, a file the configuration names.
 - The configuration path comes from `--config` or `SAFETY_SERVICE_CONFIG`. The configuration, the username and password files, the signing key and the audit file are bind-mounted at run time; none is baked into the image.
 - The username file, password file, signing key and audit file must be owned by uid 1000 and mode 0600 or tighter. The service refuses a file open to group or others. From the password file only one trailing line ending is stripped, so a password with a leading or trailing space is sent as written; the username and the signing key lose every surrounding space.
 - Exit codes: 0 stopped cleanly, 1 refused to start, 2 no configuration named.
