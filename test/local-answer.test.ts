@@ -132,6 +132,41 @@ describe('the local answer', () => {
     expect(JSON.stringify(logs)).not.toContain(hashOf(1));
   });
 
+  it('leaves the same program log for a listed picture as for a clean one', async () => {
+    source.listed.set(hashOf(1), { classification: 'csam', matchType: 'exact' });
+    await start();
+    const beforeClean = logs.length;
+    await ask(socketPath, question([[hashOf(7), 90]], 'REQ-C'));
+    const cleanLines = logs.slice(beforeClean);
+    const beforeListed = logs.length;
+    const { text } = await ask(socketPath, question([[hashOf(1), 90]], 'REQ-L'));
+    const listedLines = logs.slice(beforeListed);
+
+    expect(JSON.parse(text).answer).toBe('listed');
+    expect(listedLines).toEqual(cleanLines);
+    expect(listedLines.join('\n')).not.toContain('listed');
+  });
+
+  it('writes the quality of each frame to its audit record, and the answer does not depend on it', async () => {
+    await start();
+    const { text } = await ask(socketPath, question([[hashOf(9), 12]], 'REQ-Q'));
+
+    expect(JSON.parse(text)).toEqual({ v: 1, request: 'REQ-Q', answer: 'clean' });
+    expect(audit.records.map((record) => record.quality)).toEqual([12]);
+  });
+
+  it('counts questions, and those with a frame below 50, without any picture in the count', async () => {
+    await start();
+    await ask(socketPath, question([[hashOf(10), 40]], 'REQ-1'));
+    await ask(socketPath, question([[hashOf(11), 50]], 'REQ-2'));
+    await ask(socketPath, question([[hashOf(12), 90], [hashOf(13), 10]], 'REQ-3'));
+
+    expect(listener?.counts()).toEqual({ questions: 3, belowFifty: 2 });
+    await listener?.stop();
+    listener = undefined;
+    expect(logs).toContain('local-answer-stopped {"questions":3,"belowFifty":2}');
+  });
+
   it('answers cannot-answer, with the reason, when the source is down, and in time', async () => {
     source.mode = 'fail';
     await start();

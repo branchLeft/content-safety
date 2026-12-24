@@ -40,7 +40,11 @@ sending is answered too).
   still picture.
 - `hash` is the canonical base64 of exactly 32 bytes: the PDQ fingerprint. Any other value is a refused
   question, never a partly answered one.
-- `quality` is an integer from 0 to 100. It is checked but does not yet change the answer.
+- `quality` is a whole number from 0 to 100. A value outside that, or not a whole number, makes the
+  question unreadable: it is answered `cannot-answer` with reason `refused`.
+- `quality` does not change the answer. A low-quality fingerprint is answered like any other, so that
+  ordinary logos and screenshots are not refused for it. It is written to the picture's audit record as
+  `quality`, and it is counted (see below).
 - No other key is allowed at any level. A question that does not read is refused whole.
 
 ## The answer
@@ -83,11 +87,18 @@ deadline answer carries the `request` when the question had already been read.
 - The gateway should wait at most a little over `deadlineMs` and treat no answer as `cannot-answer`.
 - A `busy` or `deadline` answer is safe to retry later; `listed` is not a reason to retry.
 
-## Logs and the audit file
+## Logs, counts and the audit file
 
-The service logs one line per connection: `local-answer` with the answer and, for `cannot-answer`, the
-reason. It never logs a hash or a request number. The audit file records each hash asked, as it does
-for every other route, and nothing else; the picture bytes are never sent to or kept by the service.
+The program log holds one line per connection, `local-answer`, with no fields: it says that a question
+was answered and nothing about the answer, so a listed picture leaves the same line as a clean one. A
+match is recorded in the audit file only. The log never holds a hash or a request number.
+
+The audit file records each hash asked, with the answer's decision and, when the question gave one, its
+`quality`. The picture bytes are never sent to or kept by the service.
+
+Counts, readable without any picture's details, are written as one line when the listener stops:
+`local-answer-stopped` with `questions` (questions served, whatever their answer) and `belowFifty`
+(questions with at least one frame of quality below 50).
 
 ## Not in version 1
 
