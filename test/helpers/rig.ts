@@ -82,7 +82,7 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
       backoffMaxMs: 50,
     },
     cache: { negativeTtlMs: 60_000 },
-    audit: { file: auditPath, lookups: { file: join(dir, 'lookups.jsonl'), maxBytes: 1_048_576, maxFiles: 2 } },
+    audit: { file: auditPath },
     shutdownGraceMs: 1000,
     hosts: [
       {
