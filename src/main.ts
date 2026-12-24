@@ -2,6 +2,7 @@ import { AuditFileError } from './audit-file.js';
 import { ConfigError, loadConfig } from './config.js';
 import { SecretFileError } from './credential.js';
 import { HashSourceGaugeError } from './hash-source-gauge.js';
+import { LocalAnswerError } from './local-answer.js';
 import type { LogFields, Logger } from './host-channel.js';
 import { startService, type StartDeps } from './service-runner.js';
 
@@ -46,7 +47,8 @@ export async function runMain(
       error instanceof ConfigError ||
       error instanceof SecretFileError ||
       error instanceof AuditFileError ||
-      error instanceof HashSourceGaugeError;
+      error instanceof HashSourceGaugeError ||
+      error instanceof LocalAnswerError;
     log('refused-to-start', { reason: known ? error.message : errorClass(error) });
     return 1;
   }

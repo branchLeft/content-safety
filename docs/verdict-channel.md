@@ -4,7 +4,7 @@ The wire contract between the safety service and a host. A host is a demo or ten
 
 ## Direction and what crosses
 
-- **The service dials; the host answers.** A host holds no hash-source credential, opens no outbound connection for this and never calls the service. The service holds no listener at all.
+- **The service dials; the host answers.** A host holds no hash-source credential, opens no outbound connection for this and never calls the service. The service holds no listener for a host. Its only listener is the local answer socket for the storage gateway on the same server, which no host can reach ([src/local-answer.md](../src/local-answer.md)).
 - **Only PDQ hashes cross, in both directions.** The host never sends bytes, paths, names, URLs or tenant data; the service never receives them. A value that is not the canonical base64 of exactly 32 bytes is dropped on arrival and gets no verdict.
 - **The estate comes from the service's own configuration**, never from what a host says about itself.
 

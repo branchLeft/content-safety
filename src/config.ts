@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import type { SafetySpec, TenantKind } from '@branchleft/ghost-platform-render-core';
 import { MAX_NEGATIVE_TTL_MS } from './verdict-cache.js';
@@ -60,7 +61,22 @@ export interface ServiceConfig {
   readonly shutdownGraceMs: number;
   /** Absent means no gauge is written. */
   readonly hashSourceGauge?: HashSourceGaugeConfig;
+  /** Absent means nothing listens: the service is then only a dialler, as before. */
+  readonly localAnswer?: LocalAnswerConfig;
   readonly hosts: readonly HostConfig[];
+}
+
+export interface LocalAnswerConfig {
+  /** An absolute path to a Unix socket. A socket file left by an earlier run is replaced; anything else is refused. */
+  readonly socketPath: string;
+  /** Sets the socket file's group, so that group can connect. Absent leaves the process's own group. */
+  readonly socketGroupId?: number;
+  /** The estate answered for. Both axes must be on: the policy refuses to act on a context with either off. */
+  readonly kind: TenantKind;
+  readonly safety: SafetySpec;
+  readonly deadlineMs: number;
+  readonly maxConcurrent: number;
+  readonly maxQuestionBytes: number;
 }
 
 export interface HashSourceGaugeConfig {
@@ -80,6 +96,9 @@ const DEFAULTS = {
   backoffMaxMs: 30_000,
   shutdownGraceMs: 10_000,
   hashSourceFailuresBeforeDown: 3,
+  localAnswerDeadlineMs: 1_500,
+  localAnswerMaxConcurrent: 8,
+  localAnswerMaxQuestionBytes: 16 * 1024,
 } as const;
 
 const HOST_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -108,7 +127,7 @@ export function parseConfig(input: unknown): ServiceConfig {
   const root = object(input, 'config');
   noUnknownKeys(
     root,
-    ['arachnid', 'channel', 'cache', 'audit', 'shutdownGraceMs', 'hashSourceGauge', 'hosts'],
+    ['arachnid', 'channel', 'cache', 'audit', 'shutdownGraceMs', 'hashSourceGauge', 'localAnswer', 'hosts'],
     'config'
   );
 
@@ -166,6 +185,7 @@ export function parseConfig(input: unknown): ServiceConfig {
     audit: { file: filePath(audit.file, 'audit.file') },
     shutdownGraceMs: nonNegativeNumber(root.shutdownGraceMs ?? DEFAULTS.shutdownGraceMs, 'shutdownGraceMs'),
     ...(root.hashSourceGauge === undefined ? {} : { hashSourceGauge: hashSourceGaugeOf(root.hashSourceGauge) }),
+    ...(root.localAnswer === undefined ? {} : { localAnswer: localAnswerOf(root.localAnswer) }),
     hosts: hosts(root.hosts),
   };
 }
@@ -181,6 +201,39 @@ function hashSourceGaugeOf(value: unknown): HashSourceGaugeConfig {
       gauge.failuresBeforeDown === undefined
         ? DEFAULTS.hashSourceFailuresBeforeDown
         : positiveInteger(gauge.failuresBeforeDown, 'hashSourceGauge.failuresBeforeDown'),
+  };
+}
+
+function localAnswerOf(value: unknown): LocalAnswerConfig {
+  const local = object(value, 'localAnswer');
+  noUnknownKeys(
+    local,
+    ['socketPath', 'socketGroupId', 'kind', 'safety', 'deadlineMs', 'maxConcurrent', 'maxQuestionBytes'],
+    'localAnswer'
+  );
+  const socketPath = filePath(local.socketPath, 'localAnswer.socketPath');
+  if (!isAbsolute(socketPath)) throw new ConfigError('config: localAnswer.socketPath must be an absolute path');
+  if (local.kind !== 'demo' && local.kind !== 'tenant') {
+    throw new ConfigError('config: localAnswer.kind must be "demo" or "tenant"');
+  }
+  const safety = object(local.safety, 'localAnswer.safety');
+  noUnknownKeys(safety, ['near', 'exact'], 'localAnswer.safety');
+  if (safety.near !== true || safety.exact !== true) {
+    throw new ConfigError('config: localAnswer.safety.near and .exact must both be true');
+  }
+  const deadlineMs = local.deadlineMs === undefined ? DEFAULTS.localAnswerDeadlineMs : positiveNumber(local.deadlineMs, 'localAnswer.deadlineMs');
+  return {
+    socketPath,
+    ...(local.socketGroupId === undefined ? {} : { socketGroupId: nonNegativeInteger(local.socketGroupId, 'localAnswer.socketGroupId') }),
+    kind: local.kind,
+    safety: { near: true, exact: true },
+    deadlineMs,
+    maxConcurrent:
+      local.maxConcurrent === undefined ? DEFAULTS.localAnswerMaxConcurrent : positiveInteger(local.maxConcurrent, 'localAnswer.maxConcurrent'),
+    maxQuestionBytes:
+      local.maxQuestionBytes === undefined
+        ? DEFAULTS.localAnswerMaxQuestionBytes
+        : positiveInteger(local.maxQuestionBytes, 'localAnswer.maxQuestionBytes'),
   };
 }
 
@@ -327,6 +380,13 @@ function nonNegativeNumber(value: unknown, name: string): number {
 function positiveInteger(value: unknown, name: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
     throw new ConfigError(`config: ${name} must be a positive integer`);
+  }
+  return value;
+}
+
+function nonNegativeInteger(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new ConfigError(`config: ${name} must be a whole number of zero or more`);
   }
   return value;
 }
