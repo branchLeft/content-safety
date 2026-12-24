@@ -36,9 +36,20 @@ function withoutAllowedImports(name: string, text: string): string {
   return rest;
 }
 
-/** Whether a file in `src` would listen or import a network module beyond its allowed client lines. */
+/**
+ * The one file in `src` that listens: the local answer socket, which the storage gateway asks on the
+ * same server. It may import the net module and nothing else that listens or dials over TLS or HTTP.
+ */
+const LISTENING_FILE = 'local-answer.ts';
+const SERVER_CALL = /\bcreateServer\b|\.listen\(/;
+const OTHER_NETWORK_IMPORT =
+  /(?:\bfrom|\bimport\s*\(|\brequire\s*\()\s*['"`](?:node:)?(?:http|https|http2|tls|dgram|cluster)['"`]/;
+
+/** Whether a file in `src` would listen, or import a network module beyond its allowed client lines. */
 function listens(name: string, text: string): boolean {
-  return LISTENER.test(withoutAllowedImports(name, text));
+  const rest = withoutAllowedImports(name, text);
+  if (name === LISTENING_FILE) return OTHER_NETWORK_IMPORT.test(rest);
+  return LISTENER.test(rest);
 }
 
 describe('the listener pattern', () => {
@@ -98,17 +109,21 @@ describe('the narrowed exemption for the dialler', () => {
   });
 });
 
-describe('the service only dials', () => {
-  it('has no code path that listens for a connection', async () => {
+describe('the service listens in one place only', () => {
+  it('has no code path that listens for a connection except the local answer socket', async () => {
     const files = (await readdir(SRC)).filter((name) => name.endsWith('.ts'));
     expect(files.length).toBeGreaterThan(10);
 
     const offenders: string[] = [];
+    const servers: string[] = [];
     for (const name of files) {
-      if (listens(name, await readFile(join(SRC, name), 'utf8'))) offenders.push(name);
+      const text = await readFile(join(SRC, name), 'utf8');
+      if (listens(name, text)) offenders.push(name);
+      if (SERVER_CALL.test(text)) servers.push(name);
     }
 
     expect(offenders).toEqual([]);
+    expect(servers).toEqual([LISTENING_FILE]);
   });
 
   it('reads the hash source credential from a file, never the environment', async () => {

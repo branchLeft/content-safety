@@ -45,7 +45,11 @@ export class SafetyService {
     this.#now = options.now ?? (() => new Date());
   }
 
-  async assess(hashes: readonly PdqHash[], context: PolicyContext): Promise<readonly Assessment[]> {
+  async assess(
+    hashes: readonly PdqHash[],
+    context: PolicyContext,
+    qualities?: ReadonlyMap<PdqHash, number>
+  ): Promise<readonly Assessment[]> {
     const verdicts = await this.#check.runBatch(hashes);
     return Promise.all(
       hashes.map(async (hash, i): Promise<Assessment> => {
@@ -53,7 +57,7 @@ export class SafetyService {
         const decided = this.#policy.decide(verdict, context);
         try {
           await withDeadline(
-            this.#audit.record(toAuditRecord(this.#now(), verdict, decided, context)),
+            this.#audit.record(toAuditRecord(this.#now(), verdict, decided, context, qualities?.get(hash))),
             this.#auditTimeoutMs,
             'audit write'
           );

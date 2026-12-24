@@ -6,13 +6,20 @@ import { parsePdqHash } from './pdq-hash.js';
  * whatever else a verdict object happens to carry cannot reach the trail.
  * The hash is re-validated, so a value that is not a PDQ hash cannot either.
  */
-export function toAuditRecord(at: Date, verdict: Verdict, decision: Decision, context: PolicyContext): AuditRecord {
+export function toAuditRecord(
+  at: Date,
+  verdict: Verdict,
+  decision: Decision,
+  context: PolicyContext,
+  quality?: number
+): AuditRecord {
   const hash = parsePdqHash(verdict.evidence);
   if (hash === undefined) {
     throw new TypeError('refusing to audit evidence that is not a PDQ hash');
   }
   return {
     at: at.toISOString(),
+    ...(quality === undefined ? {} : { quality }),
     estate: context.kind,
     hash,
     classification: verdict.classification,

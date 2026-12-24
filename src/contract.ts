@@ -109,6 +109,8 @@ export interface RescannableVerdictCache extends VerdictCache {
 /** One line of the audit trail. Digests, verdicts and decisions only. */
 export interface AuditRecord {
   readonly at: string;
+  /** A frame's quality score (0 to 100), when the caller has one. Absent otherwise. */
+  readonly quality?: number;
   readonly estate: TenantKind;
   readonly hash: PdqHash;
   readonly classification: Verdict['classification'];

@@ -11,6 +11,7 @@ import {
   writeTextfileAtomic,
 } from './hash-source-gauge.js';
 import { HostChannel, type Logger } from './host-channel.js';
+import { startLocalAnswer, type LocalAnswerListener } from './local-answer.js';
 import { pinnedFetch } from './pinned-fetch.js';
 import { PdqKnownMaterialCheck } from './pdq-known-material-check.js';
 import { EstatePolicy } from './policy.js';
@@ -95,6 +96,20 @@ async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<R
     audit: new JsonLinesAuditSink((line) => auditFile.write(line)),
   });
 
+  const localAnswer: LocalAnswerListener | undefined =
+    config.localAnswer === undefined
+      ? undefined
+      : await startLocalAnswer({
+          socketPath: config.localAnswer.socketPath,
+          ...(config.localAnswer.socketGroupId === undefined ? {} : { socketGroupId: config.localAnswer.socketGroupId }),
+          service,
+          context: { kind: config.localAnswer.kind, safety: config.localAnswer.safety },
+          deadlineMs: config.localAnswer.deadlineMs,
+          maxConcurrent: config.localAnswer.maxConcurrent,
+          maxQuestionBytes: config.localAnswer.maxQuestionBytes,
+          log: deps.log,
+        });
+
   const channels = config.hosts.map((host) => {
     const foreignPins = foreignPinsOf(config.hosts, host);
     const pinned = pinnedFetch({ pins: host.pins, foreignPins });
@@ -119,7 +134,10 @@ async function startUnguarded(config: ServiceConfig, deps: StartDeps): Promise<R
   return {
     hosts: channels.length,
     stop(): Promise<void> {
-      stopped ??= Promise.all(channels.map((channel) => channel.stop())).then(() => auditFile.close());
+      stopped ??= Promise.all([
+        ...channels.map((channel) => channel.stop()),
+        localAnswer?.stop() ?? Promise.resolve(),
+      ]).then(() => auditFile.close());
       return stopped;
     },
   };
