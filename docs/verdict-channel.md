@@ -82,7 +82,7 @@ A host that has had no verdict for a hash, for whatever reason, holds the object
 
 ## Not in version 1
 
-- A route that lists stored hashes, which the re-scan sweep needs to ask again about what is already stored.
+- A route that lists stored hashes. A site asks again about its own stored pictures over the ordinary poll, so version 1 needs no such route. The seven-day ceiling on a clean answer still holds.
 - A host discovery source: the service reads its hosts from its own configuration file until the tenant descriptor carries a verdict-channel endpoint.
 - A producer-side age metric: it is the host's to export, because only the host knows how long its oldest hash has waited.
 
