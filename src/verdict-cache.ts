@@ -1,10 +1,9 @@
-import type { PdqHash, RescannableVerdictCache, Verdict } from './contract.js';
+import type { PdqHash, VerdictCache, Verdict } from './contract.js';
 
 /**
  * The longest a `no-known-match` may be trusted: seven days. A hash that is
- * clean today may be listed next week, and the re-scan sweep only catches
- * what the cache lets through, so a longer lifetime is refused outright
- * rather than left to whoever configures it.
+ * clean today may be listed next week, so a longer lifetime is refused
+ * outright rather than left to whoever configures it.
  */
 export const MAX_NEGATIVE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -30,7 +29,7 @@ export function isPositive(verdict: Verdict): boolean {
  * One instance serves every host, which is what makes it shared. Where it
  * is stored is incidental; a durable store implements the same interface.
  */
-export class InMemoryVerdictCache implements RescannableVerdictCache {
+export class InMemoryVerdictCache implements VerdictCache {
   readonly #entries = new Map<PdqHash, Entry>();
   readonly #negativeTtlMs: number;
   readonly #maxEntries: number;
@@ -62,12 +61,6 @@ export class InMemoryVerdictCache implements RescannableVerdictCache {
       return Promise.resolve(undefined);
     }
     return Promise.resolve(entry.verdict);
-  }
-
-  dropNegative(hash: PdqHash): Promise<void> {
-    const entry = this.#entries.get(hash);
-    if (entry !== undefined && !isPositive(entry.verdict)) this.#entries.delete(hash);
-    return Promise.resolve();
   }
 
   put(verdict: Verdict): Promise<void> {
