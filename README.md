@@ -12,7 +12,7 @@ The safety service for the branchLeft Ghost platform. It checks uploaded media a
 | `src/pdq-hash.ts` | The only way to make a `PdqHash`: the canonical base64 of exactly 32 bytes. |
 | `src/arachnid-client.ts` | `POST /v1/pdq` with a body of hashes. No other endpoint has a code path. |
 | `src/pdq-known-material-check.ts` | The blocking media check: cache first, one batched lookup, a timeout after which every waiting hash is `unavailable`. |
-| `src/verdict-cache.ts` | Positives kept for ever, negatives for a bounded lifetime of at most seven days (`MAX_NEGATIVE_TTL_MS`, refused above it), `unavailable` never. A size bound (`maxEntries`) sweeps expired negatives, then evicts the oldest negative; a positive is never evicted. |
+| `src/verdict-cache.ts` | Positives kept for ever, negatives for a bounded lifetime of at most seven days (`MAX_NEGATIVE_TTL_MS`, refused above it), `unavailable` never. A size bound (`maxEntries`, every entry counted) sweeps expired negatives, then evicts the oldest negative; only a positive may evict the oldest positive, and an evicted positive is asked of the hash source again. |
 | `src/policy.ts` | `decide(verdict, context)`: the two tiers, and the demo-versus-tenant split for tier two only. |
 | `src/audit.ts` | Digests, verdicts and decisions. Never bytes, never a thumbnail. |
 | `src/safety-service.ts` | Hashes in, one decision per hash out, each with `audited: true` or `false`. |

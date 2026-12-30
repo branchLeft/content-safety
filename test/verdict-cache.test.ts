@@ -104,15 +104,26 @@ describe('InMemoryVerdictCache', () => {
     expect(await cache.get(hashOf(4))).toBeDefined();
   });
 
-  it('drops a new negative rather than evict a positive, and still keeps a new positive', async () => {
+  it('drops a new negative rather than evict a positive, and a new positive displaces the oldest positive', async () => {
     const cache = new InMemoryVerdictCache({ negativeTtlMs: DAY, maxEntries: 2 });
     await cache.put({ ...positive, evidence: hashOf(1) });
     await cache.put({ ...positive, evidence: hashOf(2) });
     await cache.put({ ...negative, evidence: hashOf(3) });
     expect(await cache.get(hashOf(3))).toBeUndefined();
     await cache.put({ ...positive, evidence: hashOf(4) });
-    expect(cache.size).toBe(3);
-    for (const n of [1, 2, 4]) expect(await cache.get(hashOf(n))).toBeDefined();
+    expect(cache.size).toBe(2);
+    expect(await cache.get(hashOf(1))).toBeUndefined();
+    for (const n of [2, 4]) expect(await cache.get(hashOf(n))).toBeDefined();
+  });
+
+  it('bounds positives too: a flood of listings never holds more than maxEntries', async () => {
+    const cache = new InMemoryVerdictCache({ negativeTtlMs: DAY, maxEntries: 5 });
+    for (let n = 1; n <= 100; n += 1) {
+      await cache.put({ ...positive, evidence: hashOf(n) });
+      expect(cache.size).toBeLessThanOrEqual(5);
+    }
+    expect(await cache.get(hashOf(100))).toBeDefined();
+    expect(await cache.get(hashOf(1))).toBeUndefined();
   });
 
   it('refreshes a re-stored negative without counting it twice', async () => {

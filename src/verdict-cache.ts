@@ -11,7 +11,7 @@ export const DEFAULT_MAX_ENTRIES = 100_000;
 
 export interface InMemoryVerdictCacheOptions {
   readonly negativeTtlMs: number;
-  /** Bounds the negatives held. Positives are never evicted, so they may exceed it. */
+  /** Bounds every entry held, positives included. */
   readonly maxEntries?: number;
   readonly now?: () => number;
 }
@@ -72,8 +72,7 @@ export class InMemoryVerdictCache implements VerdictCache {
     if (existing !== undefined && isPositive(existing.verdict)) return Promise.resolve();
     const positive = isPositive(verdict);
     this.#entries.delete(hash);
-    if (this.#entries.size >= this.#maxEntries && !this.#makeRoom() && !positive) {
-      // Full of positives: dropping a negative only costs a repeat lookup.
+    if (this.#entries.size >= this.#maxEntries && !this.#makeRoom(positive)) {
       return Promise.resolve();
     }
     const expiresAt = positive ? Number.POSITIVE_INFINITY : this.#now() + this.#negativeTtlMs;
@@ -81,8 +80,12 @@ export class InMemoryVerdictCache implements VerdictCache {
     return Promise.resolve();
   }
 
-  /** Frees one slot: every expired entry first, else the oldest negative. */
-  #makeRoom(): boolean {
+  /**
+   * Frees one slot: every expired entry first, then the oldest negative. Only a positive
+   * may then displace the oldest positive, since the hash source is asked again on the
+   * next lookup. A negative never displaces a positive.
+   */
+  #makeRoom(forPositive: boolean): boolean {
     const now = this.#now();
     for (const [hash, entry] of this.#entries) {
       if (now >= entry.expiresAt) this.#entries.delete(hash);
@@ -94,6 +97,10 @@ export class InMemoryVerdictCache implements VerdictCache {
         return true;
       }
     }
-    return false;
+    if (!forPositive) return false;
+    const oldest = this.#entries.keys().next();
+    if (oldest.done === true) return false;
+    this.#entries.delete(oldest.value);
+    return true;
   }
 }
