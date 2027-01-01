@@ -4,7 +4,7 @@ This repo follows the [org-wide contribution guide](https://github.com/branchLef
 
 ## Setup and checks
 
-TypeScript on the Node version in `.nvmrc`. `npm ci` needs a GitHub token with `read:packages` in `NODE_AUTH_TOKEN`, because two dev dependencies are on GitHub Packages. Then:
+TypeScript on the Node version in `.nvmrc`. `npm ci` needs a GitHub token with `read:packages` in your user-level `~/.npmrc`, because two dev dependencies are on GitHub Packages. Then:
 
 ```sh
 npm run typecheck
