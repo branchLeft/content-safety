@@ -2,11 +2,11 @@
 
 The safety service for the branchLeft Ghost platform: checks uploaded media against known-abuse hash lists (Arachnid Shield) before publication. It is designed to be reusable by other organisations later, so nothing in here is Ghost-specific.
 
-**This repo is public. Engineer as if public at all times**: no secrets, no tenant-identifying data, no internal-only shorthand, ever — in code, comments, commit messages, or CI logs. Sensitive operational detail (credentials, host specifics, incident detail) belongs in the private `ops-docs` repo, never here.
+**This repo is public. Engineer as if public at all times**: no secrets, no tenant-identifying data, no internal-only shorthand, ever — in code, comments, commit messages, or CI logs. Sensitive operational detail (credentials, host specifics, incident detail) belongs in a private operations repository, never here.
 
 ## Design
 
-The design lives in `branchLeft/ghost-platform-docs`, `19-try-it-now-design/07-safety-toolbox.html` (LLD-7, the safety design). Read it before writing the first line of code.
+The design is the safety design (LLD-7), kept in a private design repository, not in this one. Follow it. Read it before writing the first line of code.
 
 Three rules in it are never traded away here: only hashes leave the estate (`POST /v1/pdq`, never the media or URL endpoints, never the contribution endpoint); only an exact `csam` match is irreversible; and an absent verdict is a hold, never an allow.
 
